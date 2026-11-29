@@ -27,8 +27,18 @@ backend/
 
 ## Environment variables
 
-None are required to start the server. Copy `.env.example` to `.env` and
-replace the placeholders when you add configuration. `.env` is gitignored.
+None are required to start the server. Set `WEBHOOK_PUBLIC_ORIGIN` to the
+externally reachable FastAPI origin when deploying. It defaults to
+`http://127.0.0.1:8000` for local development. Copy `.env.example` to `.env` to
+set local values.
+
+## Webhook capture
+
+Send a POST to the URL returned by endpoint creation. The URL uses
+`/webhook/{token}` and accepts bodies up to 1 MiB. Requests without a
+`Content-Type` header are stored as `application/octet-stream`. Request
+details include `body_encoding`, which is `utf-8` for text or `base64` for
+binary bodies.
 
 ## Setup and usage
 

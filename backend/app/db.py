@@ -2,7 +2,9 @@
 
 from collections.abc import AsyncIterator
 from functools import lru_cache
+from typing import Annotated
 
+from fastapi import Depends
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -46,3 +48,6 @@ async def get_session() -> AsyncIterator[AsyncSession]:
 async def create_db_and_tables():
     async with get_engine().begin() as conn:
         await conn.run_sync(SQLModel.metadata.create_all)
+
+
+SessionDep = Annotated[AsyncSession, Depends(get_session)]

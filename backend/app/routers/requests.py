@@ -1,128 +1,174 @@
-"""Holds /api/requests paths - list, detail."""
+"""Inspect and replay captured webhook requests."""
 
-from datetime import datetime
-import hashlib
-import httpx
+import asyncio
 import logging
-import secrets
-import uuid
+import socket
+from base64 import b64encode
+from datetime import UTC, datetime
+from ipaddress import ip_address
+from time import monotonic
+from typing import Literal
+from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
-from pydantic import BaseModel
-from sqlmodel import select
-from sqlalchemy.ext.asyncio import AsyncSession
+import httpx
+from fastapi import APIRouter, HTTPException
+from pydantic import AnyHttpUrl, BaseModel
 
-from app.settings import SettingsDep
-from app.db import get_session
-from app.models.endpoints import Endpoint
-from app.models.requests import Request as RequestModel, Replay as ReplayModel, ReplayStatus
+from app.db import SessionDep
+from app.models.requests import Replay, ReplayStatus
+from app.models.requests import Request as CapturedRequest
+from app.routers.webhook import MAX_WEBHOOK_BYTES
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/requests", tags=["requests"])
 
 
 class GetRequestResponse(BaseModel):
-    id: uuid.UUID
-    endpoint_id: uuid.UUID
+    id: UUID
+    endpoint_id: UUID
     method: str
     headers: dict
     query_params: dict
     content_type: str
-    body: bytes
+    body: str
+    body_encoding: Literal["utf-8", "base64"]
     received_at: datetime
 
 
+class ReplayInput(BaseModel):
+    destination_url: AnyHttpUrl
+
+
 class ReplayRequestResponse(BaseModel):
-    id: uuid.UUID
-    original_request_id: uuid.UUID
-    status: str
-    response_status: int
+    id: UUID
+    original_request_id: UUID
+    status: ReplayStatus
+    response_status: int | None
     duration_ms: int
+    error_category: str | None
     sent_at: datetime
 
 
-@router.get("/{id}", status_code=status.HTTP_200_OK)
-async def get_request(id: uuid.UUID, session: AsyncSession = Depends(get_session)) -> GetRequestResponse:
-    result = await session.execute(select(RequestModel).where(RequestModel.id == id))
-    request = result.scalar_one_or_none()
-    if not request:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found")
+@router.get("/{id}")
+async def get_request(id: UUID, session: SessionDep) -> GetRequestResponse:
+    capture = await session.get(CapturedRequest, id)
+    if capture is None:
+        raise HTTPException(status_code=404, detail="Request not found")
+
+    encoding: Literal["utf-8", "base64"] = "utf-8"
+    try:
+        body = capture.body.decode("utf-8")
+    except UnicodeDecodeError:
+        body = b64encode(capture.body).decode("ascii")
+        encoding = "base64"
     return GetRequestResponse(
-        id=request.id,
-        endpoint_id=request.endpoint_id,
-        method=request.method,
-        headers=request.headers,
-        query_params=request.query_params,
-        content_type=request.content_type,
-        body=request.body,
-        received_at=request.received_at,
+        id=capture.id,
+        endpoint_id=capture.endpoint_id,
+        method=capture.method,
+        headers=capture.headers,
+        query_params=capture.query_params,
+        content_type=capture.content_type,
+        body=body,
+        body_encoding=encoding,
+        received_at=capture.received_at,
     )
 
 
-async def replay_request_async(replay_id: uuid.UUID, request: RequestModel, destination_url: str, session: AsyncSession) -> ReplayModel:
-    async with httpx.AsyncClient() as client:
-        response = await client.request(
-            request.method,
-            destination_url,
-            headers=request.headers,
-            params=request.query_params,
-            content=request.body,
+async def deliver_replay(capture: CapturedRequest, destination: httpx.URL) -> int:
+    port = destination.port or (443 if destination.scheme == "https" else 80)
+    matches = await asyncio.get_running_loop().getaddrinfo(
+        destination.host, port, type=socket.SOCK_STREAM
+    )
+    addresses = [ip_address(match[4][0]) for match in matches]
+    if not addresses or any(
+        not address.is_global or address.is_multicast or address.is_reserved
+        for address in addresses
+    ):
+        raise HTTPException(
+            status_code=400, detail="Replay requires a public destination"
         )
-    duration_ms = (datetime.now() - sent_at).total_seconds() * 1000
-    replay = session.query(ReplayModel).filter(ReplayModel.id == replay_id).first()
-    if not replay:
-        logger.error(f"Replay not found: {replay_id}")
-        return
-    replay.status = ReplayStatus.SUCCESS if response.status_code < 400 else ReplayStatus.FAILURE
-    replay.response_status = response.status_code
-    replay.duration_ms = duration_ms
-    replay.error_category = "timeout" if response.status_code == 408 else \
-        "connection_error" if response.status_code == 500 else \
-        "rejected_destination" if response.status_code == 403 else \
-        "other"
-    try:
-        await session.commit()
-    except Exception as e:
-        session.rollback()
-        logger.error(f"Error updating replay: {e}")
+
+    # Pin the connection to a checked address while preserving TLS verification
+    # and the original HTTP authority. A fresh client prevents connection reuse.
+    pinned = destination.copy_with(host=str(addresses[0]))
+    async with (
+        httpx.AsyncClient(
+            follow_redirects=False, trust_env=False, timeout=3.0
+        ) as client,
+        client.stream(
+            capture.method,
+            pinned,
+            headers={
+                "Host": destination.netloc.decode("ascii"),
+                "Content-Type": capture.content_type,
+            },
+            params=[*destination.params.multi_items(), *capture.query_params.items()],
+            content=capture.body,
+            extensions={"sni_hostname": destination.raw_host.decode("ascii")},
+        ) as response,
+    ):
+        # The replay contract needs only status. Do not download the body.
+        return response.status_code
 
 
-@router.post("/{id}/replay", status_code=status.HTTP_200_OK)
+@router.post("/{id}/replay")
 async def replay_request(
-    id: uuid.UUID,
-    request: Request,
-    background_tasks: BackgroundTasks,
-    session: AsyncSession = Depends(get_session)
+    id: UUID, payload: ReplayInput, session: SessionDep
 ) -> ReplayRequestResponse:
-    result = await session.execute(select(RequestModel).where(RequestModel.id == id))
-    request = result.scalar_one_or_none()
-    if not request:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found")
+    capture = await session.get(CapturedRequest, id)
+    if capture is None:
+        raise HTTPException(status_code=404, detail="Request not found")
 
-    destination_url = request.get("destination_url", "")
-    if not destination_url:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Destination URL is required")
+    destination = httpx.URL(str(payload.destination_url))
+    if destination.userinfo:
+        raise HTTPException(
+            status_code=400, detail="Replay URL must not contain credentials"
+        )
+    if len(capture.body) > MAX_WEBHOOK_BYTES:
+        raise HTTPException(
+            status_code=413, detail="Captured body exceeds replay limit"
+        )
 
-    sent_at = datetime.now()
-    replay = ReplayModel(
-        request_id=request.id,
-        destination_url=destination_url,
-        status=ReplayStatus.PENDING,
+    sent_at = datetime.now(UTC)
+    started = monotonic()
+    response_status = None
+    error_category = None
+    try:
+        async with asyncio.timeout(5):
+            response_status = await deliver_replay(capture, destination)
+        if not 200 <= response_status < 300:
+            error_category = "destination_http_error"
+    except (TimeoutError, httpx.TimeoutException):
+        error_category = "timeout"
+    except (OSError, httpx.RequestError):
+        error_category = "connection_error"
+
+    duration = int((monotonic() - started) * 1000)
+    outcome = Replay(
+        request_id=capture.id,
+        destination_url=str(destination),
+        status=ReplayStatus.SUCCESS if error_category is None else ReplayStatus.FAILURE,
+        response_status=response_status,
+        duration_ms=duration,
+        error_category=error_category,
         sent_at=sent_at,
     )
-    session.add(replay)
+    session.add(outcome)
     try:
         await session.commit()
-    except Exception as e:
-        session.rollback()
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
-    background_tasks.add_task(replay_request_async, request, destination_url, session)
-    
+    except Exception:
+        await session.rollback()
+        logger.exception("Could not store replay outcome")
+        raise HTTPException(
+            status_code=500, detail="Could not store replay outcome"
+        ) from None
+
     return ReplayRequestResponse(
-        id=replay.id,
-        original_request_id=request.id,
-        status=replay.status,
-        response_status=replay.response_status,
-        duration_ms=replay.duration_ms,
+        id=outcome.id,
+        original_request_id=capture.id,
+        status=outcome.status,
+        response_status=response_status,
+        duration_ms=duration,
+        error_category=error_category,
         sent_at=sent_at,
     )

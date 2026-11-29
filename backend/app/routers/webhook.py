@@ -1,50 +1,59 @@
 """Holds /webhook/{token} paths - receive webhooks."""
 
-from datetime import datetime
 import hashlib
-import secrets
-import uuid
+import logging
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException, Request, status
 from sqlmodel import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.settings import SettingsDep
-from app.db import get_session
+from app.db import SessionDep
 from app.models.endpoints import Endpoint
 from app.models.requests import Request as RequestModel
+
+logger = logging.getLogger(__name__)
+MAX_WEBHOOK_BYTES = 1024 * 1024
 
 router = APIRouter(prefix="/webhook", tags=["webhook"])
 
 
 @router.post("/{token}", status_code=status.HTTP_200_OK)
 async def receive_webhook(
-    token: str,
-    request: Request,
-    session: AsyncSession = Depends(get_session)) -> dict[str, str]:
+    token: str, request: Request, session: SessionDep
+) -> dict[str, str]:
 
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
-    headers = dict(request.headers)
-    raw_body = await request.body()
-    
-    result = await session.execute(select(Endpoint).where(Endpoint.token_hash == token_hash))
+    result = await session.execute(
+        select(Endpoint).where(
+            Endpoint.token_hash == token_hash, Endpoint.is_active.is_(True)
+        )
+    )
     endpoint = result.scalar_one_or_none()
-    if not endpoint:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Endpoint not found")
-    
-    request = RequestModel(
+    if endpoint is None:
+        raise HTTPException(status_code=404, detail="Endpoint not found")
+
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_WEBHOOK_BYTES:
+            raise HTTPException(status_code=413, detail="Webhook body exceeds 1 MiB")
+        body.extend(chunk)
+
+    headers = dict(request.headers)
+    for name in ("authorization", "proxy-authorization", "cookie"):
+        headers.pop(name, None)
+
+    capture = RequestModel(
         endpoint_id=endpoint.id,
         method=request.method,
         headers=headers,
-        query_params=request.query_params or {},
-        content_type=headers.get("content-type"),
-        body=raw_body,
+        query_params=dict(request.query_params),
+        content_type=headers.get("content-type") or "application/octet-stream",
+        body=bytes(body),
     )
-    session.add(request)
+    session.add(capture)
     try:
         await session.commit()
-    except Exception as e:
-        session.rollback()
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+    except Exception:
+        await session.rollback()
+        logger.exception("Could not store webhook capture")
+        raise HTTPException(status_code=500, detail="Could not store webhook") from None
     return {"status": "received"}

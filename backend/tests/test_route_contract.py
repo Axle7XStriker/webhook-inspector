@@ -1,6 +1,8 @@
 """Tests to verify the backend routes contract."""
 
 import hashlib
+import socket
+from base64 import b64decode
 from datetime import datetime
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
@@ -12,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_engine, get_session_maker
 from app.main import app
 from app.models.endpoints import Endpoint
+from app.models.requests import Replay
 from app.models.requests import Request as CapturedRequest
 
 ENDPOINTS = "/api/endpoints/"
@@ -126,7 +129,9 @@ async def test_endpoint_persists_only_a_hash_of_the_token(client):
 async def test_documented_ingress_path_accepts_webhooks(client):
     endpoint = await create_endpoint(client)
     token = webhook_path(endpoint).rsplit("/", 1)[-1]
-    response = await client.post(f"/in/{token}", content=BODY, headers=JSON_HEADERS)
+    response = await client.post(
+        f"/webhook/{token}", content=BODY, headers=JSON_HEADERS
+    )
     assert response.status_code == 200, response.text
 
 
@@ -296,3 +301,72 @@ async def test_replay_rejects_invalid_destination(
     _, request_id = captured_request
     response = await client.post(f"/api/requests/{request_id}/replay", json=payload)
     assert response.status_code in {400, 422}, response.text
+
+
+async def test_generated_webhook_url_uses_public_backend_origin(client, monkeypatch):
+    monkeypatch.setenv("WEBHOOK_PUBLIC_ORIGIN", "https://receiver.example.test")
+    endpoint = await create_endpoint(client)
+    url = urlsplit(endpoint["webhook_url"])
+    assert (url.scheme, url.netloc) == ("https", "receiver.example.test")
+    assert url.path.startswith("/webhook/")
+
+
+async def test_capture_without_content_type_can_be_inspected_losslessly(client):
+    endpoint = await create_endpoint(client)
+    body = b"\xff\xfe raw"
+    capture = await client.post(webhook_path(endpoint), content=body)
+    assert capture.status_code == 200, capture.text
+    response = await client.get(f"{ENDPOINTS}{endpoint['id']}/requests")
+    assert response.status_code == 200, response.text
+    (record,) = response.json()["requests"]
+    response = await client.get(f"/api/requests/{record['id']}")
+    assert response.status_code == 200, response.text
+    detail = response.json()
+    assert detail["content_type"] == "application/octet-stream"
+    assert detail["body_encoding"] == "base64"
+    assert b64decode(detail["body"], validate=True) == body
+
+
+@pytest.mark.parametrize("times_out", [False, True], ids=["delivered", "timeout"])
+async def test_replay_returns_a_persisted_outcome(
+    client, captured_request, monkeypatch, times_out
+):
+    _, request_id = captured_request
+    host = "receiver.example.test"
+
+    def resolve(name, port, *args, **kwargs):
+        assert (name, port) == (host, 443)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("93.184.216.34", port))]
+
+    async def receive(transport, request):
+        assert request.method == "POST"
+        assert request.headers["host"] == host
+        assert request.url.host == "93.184.216.34"
+        assert request.url.params["source"] == "seed"
+        assert await request.aread() == BODY
+        assert request.extensions["sni_hostname"] == host
+        if times_out:
+            raise httpx.ReadTimeout("receiver timed out", request=request)
+        return httpx.Response(202)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", receive)
+    response = await client.post(
+        f"/api/requests/{request_id}/replay",
+        json={"destination_url": f"https://{host}/hooks"},
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["original_request_id"] == str(request_id)
+    assert result["status"] == ("failure" if times_out else "success")
+    assert result["response_status"] == (None if times_out else 202)
+    assert result["error_category"] == ("timeout" if times_out else None)
+    assert result["duration_ms"] >= 0
+    async with get_session_maker()() as session:
+        stored = await session.get(Replay, UUID(result["id"]))
+        assert stored is not None
+        assert stored.request_id == request_id
+        assert stored.status.value == result["status"]
+        assert stored.response_status == result["response_status"]
+        assert stored.error_category == result["error_category"]
+        assert stored.duration_ms == result["duration_ms"]
