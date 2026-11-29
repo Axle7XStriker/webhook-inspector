@@ -1,4 +1,4 @@
 from .endpoints import Endpoint
-from .requests import (Request, Replay)
+from .requests import Replay, Request
 
-__all__ = ["Endpoint", "Request", "Replay"]
+__all__ = ["Endpoint", "Replay", "Request"]

@@ -1,12 +1,16 @@
 """Requests and Replays models - incoming webhooks requests and their replay attempts"""
 
-from datetime import datetime, timezone
-from enum import Enum
 import uuid
+from datetime import UTC, datetime
+from enum import Enum
+from typing import TYPE_CHECKING
 
-from sqlalchemy import Column, DateTime, String, UUID
+from sqlalchemy import Column
 from sqlalchemy.dialects.sqlite import JSONB
-from sqlmodel import Field, SQLModel, Relationship
+from sqlmodel import Field, Relationship, SQLModel
+
+if TYPE_CHECKING:
+    from .endpoints import Endpoint
 
 
 class ReplayStatus(Enum):
@@ -17,12 +21,10 @@ class ReplayStatus(Enum):
 
 class Request(SQLModel, table=True):
     __tablename__ = "requests"
-    
-    id: uuid.UUID = Field(
-        default_factory=uuid.uuid4, primary_key=True)
 
-    endpoint_id: uuid.UUID = Field(
-        foreign_key="endpoints.id", nullable=False)
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+
+    endpoint_id: uuid.UUID = Field(foreign_key="endpoints.id", nullable=False)
     endpoint: "Endpoint" = Relationship(back_populates="requests")
 
     # HTTP method used to send the request
@@ -41,19 +43,18 @@ class Request(SQLModel, table=True):
     body: bytes = Field(nullable=False)
 
     received_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), nullable=False)
+        default_factory=lambda: datetime.now(UTC), nullable=False
+    )
 
     replays: list["Replay"] = Relationship(back_populates="request")
 
 
 class Replay(SQLModel, table=True):
     __tablename__ = "replays"
-    
-    id: uuid.UUID = Field(
-        default_factory=uuid.uuid4, primary_key=True)
 
-    request_id: uuid.UUID = Field(
-        foreign_key="requests.id", nullable=False)
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+
+    request_id: uuid.UUID = Field(foreign_key="requests.id", nullable=False)
     request: "Request" = Relationship(back_populates="replays")
 
     # URL of the destination to send the replay to
@@ -61,7 +62,7 @@ class Replay(SQLModel, table=True):
 
     # Status of the replay response: pending, success, failure
     status: ReplayStatus = Field(nullable=False)
-    
+
     # HTTP status returned by the destination
     response_status: int = Field(nullable=True)
 

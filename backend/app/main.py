@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.db import create_db_and_tables
-from app.routers import (health, endpoints, requests, webhook)
+from app.routers import endpoints, health, requests, webhook
 
 
 @asynccontextmanager

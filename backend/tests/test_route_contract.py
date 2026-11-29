@@ -150,14 +150,35 @@ async def test_oversized_capture_is_rejected_without_persistence(client):
 
 
 async def test_list_endpoints_returns_created_endpoint_records(client):
-    endpoint = await create_endpoint(client)
+    first = await create_endpoint(client)
+    second = await create_endpoint(client)
+    async with get_session_maker()() as session:
+        row = await session.get(Endpoint, UUID(second["id"]))
+        row.is_active = False
+        await session.commit()
+
     response = await client.get(ENDPOINTS)
     assert response.status_code == 200, response.text
-    # The design specifies a list of endpoints without prescribing its envelope.
-    data = response.json()
-    records = data.get("endpoints") if isinstance(data, dict) else data
-    assert isinstance(records, list), data
-    assert endpoint["id"] in {record["id"] for record in records}
+    assert isinstance(response.json(), list)
+    records = {record["id"]: record for record in response.json()}
+    assert records == {
+        first["id"]: {
+            "id": first["id"],
+            "created_at": first["created_at"],
+            "is_active": True,
+        },
+        second["id"]: {
+            "id": second["id"],
+            "created_at": second["created_at"],
+            "is_active": False,
+        },
+    }
+
+
+async def test_list_endpoints_returns_empty_array(client):
+    response = await client.get(ENDPOINTS)
+    assert response.status_code == 200, response.text
+    assert response.json() == []
 
 
 async def test_unknown_webhook_token_is_rejected(client):

@@ -4,7 +4,7 @@ import hashlib
 import logging
 import secrets
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel
@@ -29,24 +29,31 @@ class ListRequestsResponse(BaseModel):
     requests: list[RequestResponse]
 
 
-class ListEndpointsResponse(BaseModel):
-    total_webhook_urls: int
-
-
-class CreateEndpointResponse(BaseModel):
+class EndpointSummary(BaseModel):
     id: uuid.UUID
-    webhook_url: str
     created_at: datetime
     is_active: bool
 
 
+class CreateEndpointResponse(EndpointSummary):
+    webhook_url: str
+
+
 @router.get("/", status_code=status.HTTP_200_OK)
-async def list_endpoints(
-    session: SessionDep,
-) -> ListEndpointsResponse:
+async def list_endpoints(session: SessionDep) -> list[EndpointSummary]:
     result = await session.execute(select(Endpoint))
-    endpoints = result.scalars().all()
-    return ListEndpointsResponse(total_webhook_urls=len(endpoints))
+    return [
+        EndpointSummary(
+            id=endpoint.id,
+            created_at=(
+                endpoint.created_at.replace(tzinfo=UTC)
+                if endpoint.created_at.tzinfo is None
+                else endpoint.created_at
+            ),
+            is_active=endpoint.is_active,
+        )
+        for endpoint in result.scalars()
+    ]
 
 
 @router.post("/", status_code=status.HTTP_201_CREATED)
