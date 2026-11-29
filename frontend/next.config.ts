@@ -17,6 +17,10 @@ const nextConfig: NextConfig = {
         source: "/api/requests/:id",
         destination: new URL("/api/requests/:id", backendOrigin).href,
       },
+      {
+        source: "/api/requests/:id/replay",
+        destination: new URL("/api/requests/:id/replay", backendOrigin).href,
+      },
     ];
   },
   experimental: {

@@ -12,7 +12,7 @@ import {
 
 const endpoint = {
   id: "00000000-0000-4000-8000-000000000001",
-  webhook_url: "/webhook/test",
+  webhook_url: "https://hooks.example.test/webhook/test",
   created_at: "2026-11-28T12:00:00Z",
   is_active: true,
 };
