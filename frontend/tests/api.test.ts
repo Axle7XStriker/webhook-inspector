@@ -57,12 +57,13 @@ test("creates an endpoint and retrieves its summary and original request", async
   expect(fetchMock.mock.calls[2]?.[0]).toBe(`/api/requests/${summary.id}`);
 });
 
-test("reads the endpoint count", async () => {
+test("reads saved endpoint summaries", async () => {
+  const summary = { id: endpoint.id, created_at: endpoint.created_at, is_active: true };
   const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
-    Response.json({ total_webhook_urls: 2 }),
+    Response.json([summary]),
   );
   vi.stubGlobal("fetch", fetchMock);
-  await expect(listEndpoints()).resolves.toBe(2);
+  await expect(listEndpoints()).resolves.toEqual([summary]);
   expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/endpoints");
 });
 

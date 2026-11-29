@@ -14,12 +14,13 @@ function isRequestId(value: unknown): value is RequestId {
   return typeof value === "string" && uuidPattern.test(value);
 }
 
-export type WebhookEndpoint = {
+export type EndpointSummary = {
   id: EndpointId;
-  webhook_url: string;
   created_at: string;
   is_active: boolean;
 };
+
+export type WebhookEndpoint = EndpointSummary & { webhook_url: string };
 
 export type RequestSummary = {
   id: RequestId;
@@ -102,12 +103,21 @@ export async function createEndpoint(name: string): Promise<WebhookEndpoint> {
   };
 }
 
-export async function listEndpoints(): Promise<number> {
-  const value = await requestJson("/api/endpoints");
-  if (!isRecord(value) || typeof value.total_webhook_urls !== "number") {
+function isEndpointSummary(value: unknown): value is EndpointSummary {
+  return (
+    isRecord(value) &&
+    isEndpointId(value.id) &&
+    typeof value.created_at === "string" &&
+    typeof value.is_active === "boolean"
+  );
+}
+
+export async function listEndpoints(signal?: AbortSignal): Promise<EndpointSummary[]> {
+  const value = await requestJson("/api/endpoints", { signal });
+  if (!Array.isArray(value) || !value.every(isEndpointSummary)) {
     throw new Error("Invalid endpoint list response");
   }
-  return value.total_webhook_urls;
+  return value;
 }
 
 export async function listEndpointRequests(

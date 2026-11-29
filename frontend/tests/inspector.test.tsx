@@ -30,15 +30,19 @@ let container: HTMLDivElement;
 let root: Root;
 let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
 
-beforeEach(async () => {
+beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   fetchMock = vi.fn<typeof fetch>();
   vi.stubGlobal("fetch", fetchMock);
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  await act(async () => root.render(<Home />));
 });
+
+async function renderInspector(savedEndpoints: unknown[] = []) {
+  fetchMock.mockResolvedValueOnce(Response.json(savedEndpoints));
+  await act(async () => root.render(<Home />));
+}
 
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -76,6 +80,7 @@ async function submitEndpoint(name: string) {
 }
 
 async function openCapturedRequest() {
+  await renderInspector();
   fetchMock
     .mockResolvedValueOnce(Response.json(endpoint, { status: 201 }))
     .mockResolvedValueOnce(Response.json({ requests: [summary] }))
@@ -99,6 +104,7 @@ test("creates an endpoint, inspects a captured request, and returns to the list"
 });
 
 test("shows a failed creation and preserves the entered name", async () => {
+  await renderInspector();
   fetchMock.mockResolvedValueOnce(Response.json({}, { status: 503 }));
   await submitEndpoint("Demo");
   expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/could not create/i);
@@ -108,6 +114,7 @@ test("shows a failed creation and preserves the entered name", async () => {
 
 test("polls the selected endpoint and displays events captured after selection", async () => {
   vi.useFakeTimers();
+  await renderInspector();
   fetchMock
     .mockResolvedValueOnce(Response.json(endpoint, { status: 201 }))
     .mockResolvedValueOnce(Response.json({ requests: [] }))
@@ -145,4 +152,11 @@ test("replays a captured request and displays the destination outcome", async ()
   );
   expect(container.textContent).toMatch(/success/i);
   expect(container.textContent).toContain("202");
+});
+
+test("opens an active endpoint restored from the backend", async () => {
+  await renderInspector([{ id: endpoint.id, created_at: endpoint.created_at, is_active: true }]);
+  fetchMock.mockResolvedValueOnce(Response.json({ requests: [summary] }));
+  await click(endpoint.id);
+  expect(buttonContaining(summary.id)).toBeDefined();
 });

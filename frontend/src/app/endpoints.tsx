@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, type SubmitEvent } from "react";
-import { createEndpoint, type EndpointId, type WebhookEndpoint } from "@/lib/api";
+import { useEffect, useState, type SubmitEvent } from "react";
+import { createEndpoint, listEndpoints, type EndpointId, type EndpointSummary, type WebhookEndpoint } from "@/lib/api";
 
 type EndpointListItem = WebhookEndpoint & { name: string };
 type CreateState = { kind: "idle" | "submitting" } | { kind: "error" };
@@ -14,6 +14,27 @@ export default function Endpoints({
   const [nameInput, setNameInput] = useState("");
   const [createState, setCreateState] = useState<CreateState>({ kind: "idle" });
   const [endpoints, setEndpoints] = useState<EndpointListItem[]>([]);
+  const [savedEndpoints, setSavedEndpoints] = useState<EndpointSummary[]>([]);
+  const [listError, setListError] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    listEndpoints(signal).then(
+      (items) => {
+        if (!signal.aborted) setSavedEndpoints(items);
+      },
+      () => {
+        if (!signal.aborted) setListError(true);
+      },
+    );
+    return () => controller.abort();
+  }, []);
+
+  const visibleEndpoints = new Map<EndpointId, EndpointSummary | EndpointListItem>();
+  for (const endpoint of savedEndpoints) visibleEndpoints.set(endpoint.id, endpoint);
+  for (const endpoint of endpoints) visibleEndpoints.set(endpoint.id, endpoint);
+
   const isCreating = createState.kind === "submitting";
 
   async function onCreateEndpoint(event: SubmitEvent<HTMLFormElement>) {
@@ -47,11 +68,14 @@ export default function Endpoints({
       <hr className="border-t border-gray-300 my-4" />
       <section>
         <h3 className="text-xl font-bold mb-4 underline">Active Endpoints</h3>
+        {listError && <p role="alert">Could not load saved endpoints.</p>}
         <ul className="list-disc list-inside">
-          {endpoints.map((endpoint) => (
+          {[...visibleEndpoints.values()].filter((endpoint) => endpoint.is_active).map((endpoint) => (
             <li key={endpoint.id}>
               <button type="button" onClick={() => onSelectEndpoint(endpoint.id)}>
-                {endpoint.name} <code>{endpoint.webhook_url}</code>
+                {"name" in endpoint ? (
+                  <>{endpoint.name} <code>{endpoint.webhook_url}</code></>
+                ) : endpoint.id}
               </button>
             </li>
           ))}
