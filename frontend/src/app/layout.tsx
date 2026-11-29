@@ -13,18 +13,13 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className="flex flex-col min-h-screen m-0">
-        <header style={{ padding: '1rem', background: '#333', color: '#fff' }}>
-          Webhook Inspector
+      <body>
+        <a className="skip-link" href="#inspector">Skip to inspector</a>
+        <header className="site-header">
+          <h1>Webhook Inspector</h1>
+          <p>Capture, inspect, and replay webhooks.</p>
         </header>
-
-        <main className="flex flex-col flex-1">
-          {children}
-        </main>
-        
-        <footer style={{ padding: '1rem', background: '#222', color: '#ccc', textAlign: 'center' }}>
-          <p>&copy; {new Date().getFullYear()} Webhook Inspector</p>
-        </footer>
+        <main id="inspector" tabIndex={-1}>{children}</main>
       </body>
     </html>
   );

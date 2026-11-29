@@ -10,15 +10,13 @@ export default function Home() {
   const [endpointId, setEndpointId] = useState<EndpointId | null>(null);
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 w-full flex-1 p-4">
-      {/* Endpoint Column */}
-      <div className="bg-gray-100 p-4 rounded">
-        <Endpoints onSelectEndpoint={setEndpointId} />
-      </div>
-      {/* Request Column */}
-      <div className="md:col-span-2 bg-gray-200 p-4 rounded">
+    <div className="workspace">
+      <section className="panel" aria-labelledby="endpoints-heading">
+        <Endpoints selectedId={endpointId} onSelectEndpoint={setEndpointId} />
+      </section>
+      <section className="panel" aria-labelledby="requests-heading">
         <Requests key={endpointId} endpointId={endpointId} />
-      </div>
+      </section>
     </div>
   );
 }

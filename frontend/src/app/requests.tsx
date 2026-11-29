@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type SubmitEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 
 import {
   getRequest,
@@ -21,6 +21,8 @@ type LoadState<T> =
 export default function Requests({ endpointId }: { endpointId: EndpointId | null }) {
   const [requests, setRequests] = useState<LoadState<RequestSummary[]>>({ kind: "loading" });
   const [requestId, setRequestId] = useState<RequestId | null>(null);
+
+  const returnTarget = useRef<RequestId | null>(null);
 
   useEffect(() => {
     if (endpointId === null) return;
@@ -50,27 +52,44 @@ export default function Requests({ endpointId }: { endpointId: EndpointId | null
 
   return (
     <div>
-      <h2 className="text-2xl font-bold mb-4">Requests</h2>
+      <h2 id="requests-heading">Requests</h2>
       {endpointId === null ? (
-        <p>Select an endpoint to see its requests.</p>
+        <p className="empty">Select an endpoint to see its requests.</p>
       ) : requestId !== null ? (
         <RequestViewer
           key={requestId}
           requestId={requestId}
-          onBack={() => setRequestId(null)}
+          onBack={() => {
+            returnTarget.current = requestId;
+            setRequestId(null);
+          }}
         />
       ) : requests.kind === "loading" ? (
         <p role="status">Loading requests…</p>
       ) : requests.kind === "error" ? (
-        <p role="alert">Could not load requests.</p>
+        <p className="feedback error" role="alert">Could not load requests. Retrying automatically…</p>
       ) : requests.data.length === 0 ? (
-        <p>No requests captured yet.</p>
+        <p className="empty">No requests captured yet. New requests appear here automatically.</p>
       ) : (
-        <ul className="list-disc list-inside">
+        <ul className="items">
           {requests.data.map((request) => (
             <li key={request.id}>
-              <button type="button" onClick={() => setRequestId(request.id)}>
-                {request.id} [{request.method}]
+              <button
+                className="item"
+                type="button"
+                ref={(button) => {
+                  if (button && returnTarget.current === request.id) {
+                    button.focus();
+                    returnTarget.current = null;
+                  }
+                }}
+                onClick={() => setRequestId(request.id)}
+              >
+                <strong>{request.method}</strong>
+                <code>{request.id}</code>
+                <time className="item-caption" dateTime={request.received_at}>
+                  {new Date(request.received_at).toLocaleString()}
+                </time>
               </button>
             </li>
           ))}
@@ -83,6 +102,12 @@ export default function Requests({ endpointId }: { endpointId: EndpointId | null
 function RequestViewer({ requestId, onBack }: { requestId: RequestId; onBack: () => void }) {
   const [details, setDetails] = useState<LoadState<RequestDetails>>({ kind: "loading" });
   const [isEditing, setIsEditing] = useState(false);
+  const [editedText, setEditedText] = useState<string | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -101,26 +126,38 @@ function RequestViewer({ requestId, onBack }: { requestId: RequestId; onBack: ()
   }, [requestId]);
 
   return (
-    <section>
-      <h3 className="text-lg font-bold mb-2">Request {requestId}</h3>
+    <section className="request-view">
+      <h3 ref={heading} tabIndex={-1}>Request <code>{requestId}</code></h3>
+      <button className="secondary" type="button" onClick={onBack}>Back to requests</button>
       {details.kind === "loading" && <p role="status">Loading request…</p>}
-      {details.kind === "error" && <p role="alert">Could not load the request.</p>}
+      {details.kind === "error" && <p className="feedback error" role="alert">Could not load the request.</p>}
       {details.kind === "loaded" && (
         <>
-          <code
-            contentEditable={isEditing}
-            suppressContentEditableWarning
-            className="block p-4 overflow-auto max-w-full max-h-[400px] bg-gray-100 rounded-md text-sm whitespace-pre-wrap"
-          >
-            {JSON.stringify(details.data, null, 2)}
-          </code>
-          <button type="button" onClick={() => setIsEditing((current) => !current)}>
-            {isEditing ? "Done" : "Edit"}
-          </button>
+          <div className="panel-section">
+            <h4>Request data</h4>
+            <p id="edit-hint" className="muted">Local edits affect this preview. Replay sends the captured request.</p>
+            <button className="secondary" type="button" aria-expanded={isEditing} aria-controls="request-data" onClick={() => setIsEditing((current) => !current)}>
+              {isEditing ? "Done editing preview" : "Edit preview"}
+            </button>
+            <div id="request-data">
+              {isEditing ? (
+                <textarea
+                  aria-label="Request data preview"
+                  aria-describedby="edit-hint"
+                  className="payload"
+                  spellCheck={false}
+                  rows={10}
+                  value={editedText ?? JSON.stringify(details.data, null, 2)}
+                  onChange={(event) => setEditedText(event.target.value)}
+                />
+              ) : (
+                <pre className="payload"><code>{editedText ?? JSON.stringify(details.data, null, 2)}</code></pre>
+              )}
+            </div>
+          </div>
           <ReplayForm requestId={requestId} />
         </>
       )}
-      <button type="button" onClick={onBack}>Back to requests</button>
     </section>
   );
 }
@@ -152,23 +189,27 @@ function ReplayForm({ requestId }: { requestId: RequestId }) {
   }
 
   return (
-    <form onSubmit={submit}>
-      <label>
-        Replay destination
-        <input name="destination" type="url" required disabled={submitting} />
-      </label>
-      <button type="submit" disabled={submitting}>
-        {submitting ? "Replaying…" : "Replay"}
-      </button>
-      {state.kind === "error" && <p role="alert">Could not submit the replay.</p>}
-      {state.kind === "complete" && (
-        <p role="status">
-          Replay {state.outcome.status}
-          {state.outcome.response_status !== null && ` · HTTP ${state.outcome.response_status}`}
-          {state.outcome.duration_ms !== null && ` · ${state.outcome.duration_ms} ms`}
-          {state.outcome.error_category && ` · ${state.outcome.error_category}`}
-        </p>
-      )}
-    </form>
+    <section className="panel-section" aria-labelledby="replay-heading">
+      <h4 id="replay-heading">Replay request</h4>
+      <form className="action-form" onSubmit={submit} aria-busy={submitting}>
+        <label htmlFor="replay-destination">Replay destination</label>
+        <input id="replay-destination" name="destination" type="url" placeholder="https://example.com/webhook" required readOnly={submitting} />
+        <button className="primary" type="submit" aria-disabled={submitting}>
+          {submitting ? "Replaying…" : "Replay"}
+        </button>
+      </form>
+      {state.kind === "error" && <p className="feedback error" role="alert">Could not submit the replay. Try again.</p>}
+      <div role="status">
+        {submitting && <p className="feedback">Sending replay…</p>}
+        {state.kind === "complete" && (
+          <p className={state.outcome.status === "success" ? "feedback success" : "feedback error"}>
+            Replay {state.outcome.status}
+            {state.outcome.response_status !== null && ` · HTTP ${state.outcome.response_status}`}
+            {state.outcome.duration_ms !== null && ` · ${state.outcome.duration_ms} ms`}
+            {state.outcome.error_category && ` · ${state.outcome.error_category}`}
+          </p>
+        )}
+      </div>
+    </section>
   );
 }
