@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type SubmitEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type SubmitEvent } from "react";
 
 import {
   getRequest,
@@ -23,6 +23,16 @@ export default function Requests({ endpointId }: { endpointId: EndpointId | null
   const [requestId, setRequestId] = useState<RequestId | null>(null);
 
   const returnTarget = useRef<RequestId | null>(null);
+  const requestsHeading = useRef<HTMLHeadingElement>(null);
+  const requestButtonPrefix = useId();
+
+  useLayoutEffect(() => {
+    if (requestId !== null || returnTarget.current === null) return;
+
+    const button = document.getElementById(requestButtonPrefix + returnTarget.current);
+    returnTarget.current = null;
+    (button ?? requestsHeading.current)?.focus();
+  }, [requestId, requestButtonPrefix]);
 
   useEffect(() => {
     if (endpointId === null) return;
@@ -52,7 +62,7 @@ export default function Requests({ endpointId }: { endpointId: EndpointId | null
 
   return (
     <div>
-      <h2 id="requests-heading">Requests</h2>
+      <h2 id="requests-heading" ref={requestsHeading} tabIndex={-1}>Requests</h2>
       {endpointId === null ? (
         <p className="empty">Select an endpoint to see its requests.</p>
       ) : requestId !== null ? (
@@ -77,12 +87,7 @@ export default function Requests({ endpointId }: { endpointId: EndpointId | null
               <button
                 className="item"
                 type="button"
-                ref={(button) => {
-                  if (button && returnTarget.current === request.id) {
-                    button.focus();
-                    returnTarget.current = null;
-                  }
-                }}
+                id={requestButtonPrefix + request.id}
                 onClick={() => setRequestId(request.id)}
               >
                 <strong>{request.method}</strong>

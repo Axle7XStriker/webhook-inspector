@@ -164,3 +164,23 @@ test("opens an active endpoint restored from the backend", async () => {
   await click(endpoint.id);
   expect(buttonContaining(summary.id)).toBeDefined();
 });
+
+test("returns focus to Requests when polling fails and preserves focus on retry", async () => {
+  vi.useFakeTimers();
+  await openCapturedRequest();
+  fetchMock
+    .mockResolvedValueOnce(Response.json({}, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ requests: [summary] }));
+
+  await act(async () => vi.advanceTimersByTimeAsync(2_500));
+  await click("Back to requests");
+  expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/retrying automatically/i);
+  expect(document.activeElement).toBe(container.querySelector("#requests-heading"));
+
+  const name = container.querySelector<HTMLInputElement>("#endpoint-name");
+  if (!name) throw new Error("Expected the endpoint name input");
+  name.focus();
+  await act(async () => vi.advanceTimersByTimeAsync(2_500));
+  expect(buttonContaining(summary.id)).toBeDefined();
+  expect(document.activeElement).toBe(name);
+});
