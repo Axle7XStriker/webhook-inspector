@@ -1,0 +1,162 @@
+// @vitest-environment jsdom
+
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+import Home from "../src/app/page";
+
+const endpoint = {
+  id: "00000000-0000-4000-8000-000000000001",
+  webhook_url: "https://hooks.example.test/webhook/test",
+  created_at: "2026-11-28T12:00:00Z",
+  is_active: true,
+};
+const summary = {
+  id: "00000000-0000-4000-8000-000000000002",
+  method: "POST",
+  received_at: "2026-11-28T12:01:00Z",
+};
+const detail = {
+  ...summary,
+  endpoint_id: endpoint.id,
+  headers: { "x-event": "created" },
+  query_params: { source: "fixture" },
+  content_type: "text/plain",
+  body: "original webhook payload",
+};
+
+let container: HTMLDivElement;
+let root: Root;
+let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  fetchMock = vi.fn<typeof fetch>();
+  vi.stubGlobal("fetch", fetchMock);
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+async function renderInspector(savedEndpoints: unknown[] = []) {
+  fetchMock.mockResolvedValueOnce(Response.json(savedEndpoints));
+  await act(async () => root.render(<Home />));
+}
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+function buttonContaining(label: string) {
+  return [...container.querySelectorAll("button")].find((button) =>
+    button.textContent?.includes(label),
+  );
+}
+
+async function click(label: string) {
+  const button = buttonContaining(label);
+  if (!button) throw new Error(`Expected a button containing "${label}"`);
+  await act(async () => button.click());
+}
+
+async function enterValue(input: HTMLInputElement, value: string) {
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  if (!setValue) throw new Error("Unable to set the input value");
+  await act(async () => {
+    setValue.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+async function submitEndpoint(name: string) {
+  const input = container.querySelector<HTMLInputElement>('input[name="name"]');
+  if (!input) throw new Error("Expected the endpoint name input");
+  await enterValue(input, name);
+  await click("Create Endpoint");
+}
+
+async function openCapturedRequest() {
+  await renderInspector();
+  fetchMock
+    .mockResolvedValueOnce(Response.json(endpoint, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({ requests: [summary] }))
+    .mockResolvedValueOnce(Response.json(detail));
+  await submitEndpoint("Demo");
+  await click("Demo");
+  await click(summary.id);
+}
+
+test("creates an endpoint, inspects a captured request, and returns to the list", async () => {
+  await openCapturedRequest();
+  expect(container.textContent).toContain(endpoint.webhook_url);
+  expect(container.textContent).toContain("Request " + summary.id);
+  for (const value of [detail.method, detail.headers["x-event"], detail.query_params.source, detail.content_type, detail.body, detail.received_at]) {
+    expect(container.querySelector("code[contenteditable]")?.textContent).toContain(value);
+  }
+
+  await click("Back to requests");
+  expect(buttonContaining(summary.id)).toBeDefined();
+  expect(container.textContent).not.toContain(detail.body);
+});
+
+test("shows a failed creation and preserves the entered name", async () => {
+  await renderInspector();
+  fetchMock.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+  await submitEndpoint("Demo");
+  expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/could not create/i);
+  expect(container.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe("Demo");
+  expect(buttonContaining("Demo")).toBeUndefined();
+});
+
+test("polls the selected endpoint and displays events captured after selection", async () => {
+  vi.useFakeTimers();
+  await renderInspector();
+  fetchMock
+    .mockResolvedValueOnce(Response.json(endpoint, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({ requests: [] }))
+    .mockResolvedValueOnce(Response.json({ requests: [summary] }));
+
+  await submitEndpoint("Demo");
+  await click("Demo");
+  expect(container.textContent).toMatch(/no requests captured/i);
+  await act(async () => vi.advanceTimersByTimeAsync(3_000));
+  expect(buttonContaining(summary.id)).toBeDefined();
+});
+
+test("replays a captured request and displays the destination outcome", async () => {
+  await openCapturedRequest();
+  const destination = container.querySelector<HTMLInputElement>('input[type="url"]');
+  expect(destination, "Expected a replay destination field").not.toBeNull();
+  if (!destination) throw new Error("Expected a replay destination field");
+
+  const destinationUrl = "https://receiver.example.test/events";
+  fetchMock.mockResolvedValueOnce(Response.json({
+    id: "00000000-0000-4000-8000-000000000003",
+    original_request_id: summary.id,
+    status: "success",
+    response_status: 202,
+    duration_ms: 34,
+  }));
+  await enterValue(destination, destinationUrl);
+  await click("Replay");
+  expect(fetchMock).toHaveBeenLastCalledWith(
+    `/api/requests/${summary.id}/replay`,
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ destination_url: destinationUrl }),
+    }),
+  );
+  expect(container.textContent).toMatch(/success/i);
+  expect(container.textContent).toContain("202");
+});
+
+test("opens an active endpoint restored from the backend", async () => {
+  await renderInspector([{ id: endpoint.id, created_at: endpoint.created_at, is_active: true }]);
+  fetchMock.mockResolvedValueOnce(Response.json({ requests: [summary] }));
+  await click(endpoint.id);
+  expect(buttonContaining(summary.id)).toBeDefined();
+});
