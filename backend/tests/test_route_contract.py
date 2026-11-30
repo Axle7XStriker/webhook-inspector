@@ -2,7 +2,6 @@
 
 import hashlib
 import socket
-from base64 import b64decode
 from datetime import datetime
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
@@ -137,11 +136,11 @@ async def test_documented_ingress_path_accepts_webhooks(client):
 
 async def test_oversized_capture_is_rejected_without_persistence(client):
     endpoint = await create_endpoint(client)
-    # The design leaves the cap open. Use a finite 2 MiB acceptance probe.
+    # Use valid JSON so the response tests the size limit alone.
     response = await client.post(
         webhook_path(endpoint),
-        content=b"x" * (2 * 1024 * 1024),
-        headers={"Content-Type": "text/plain"},
+        content=b'{"event":"' + b"x" * (2 * 1024 * 1024) + b'"}',
+        headers=JSON_HEADERS,
     )
     assert response.status_code == 413, response.text
     assert (await client.get(f"{ENDPOINTS}{endpoint['id']}/requests")).json() == {
@@ -212,22 +211,35 @@ async def test_inactive_endpoint_does_not_accept_webhooks(client):
 
 
 @pytest.mark.parametrize(
-    ("body", "content_type", "params"),
+    ("body", "headers", "expected_statuses"),
     [
-        pytest.param(BODY, "application/json", {"source": "contract"}, id="query"),
-        pytest.param(b"{invalid json", "application/json", {}, id="malformed-json"),
-        pytest.param(b"opaque text\n", "text/plain", {}, id="plain-text"),
+        pytest.param(b"{invalid json", JSON_HEADERS, {400, 422}, id="malformed-json"),
+        pytest.param(
+            b"opaque text\n", {"Content-Type": "text/plain"}, {415}, id="plain-text"
+        ),
+        pytest.param(b"\xff\xfe raw", {}, {415}, id="missing-content-type"),
     ],
 )
-async def test_acknowledged_capture_can_be_inspected(
-    client, body, content_type, params
+async def test_invalid_payload_is_rejected_without_persistence(
+    client, body, headers, expected_statuses
 ):
     endpoint = await create_endpoint(client)
+    response = await client.post(webhook_path(endpoint), content=body, headers=headers)
+    assert response.status_code in expected_statuses, response.text
+
+    response = await client.get(f"{ENDPOINTS}{endpoint['id']}/requests")
+    assert response.status_code == 200, response.text
+    assert response.json() == {"requests": []}
+
+
+async def test_acknowledged_capture_can_be_inspected(client):
+    endpoint = await create_endpoint(client)
+    params = {"source": "contract"}
     response = await client.post(
         webhook_path(endpoint),
         params=params,
-        content=body,
-        headers={"Content-Type": content_type, "X-Delivery-Id": "contract-event"},
+        content=BODY,
+        headers={**JSON_HEADERS, "X-Delivery-Id": "contract-event"},
     )
     assert response.status_code == 200, response.text
 
@@ -244,8 +256,8 @@ async def test_acknowledged_capture_can_be_inspected(
     assert detail["method"] == "POST"
     assert detail["headers"]["x-delivery-id"] == "contract-event"
     assert detail["query_params"] == params
-    assert detail["content_type"] == content_type
-    assert detail["body"].encode("utf-8") == body
+    assert detail["content_type"] == "application/json"
+    assert detail["body"].encode("utf-8") == BODY
     assert detail["received_at"] == summary["received_at"]
 
 
@@ -330,22 +342,6 @@ async def test_generated_webhook_url_uses_public_backend_origin(client, monkeypa
     url = urlsplit(endpoint["webhook_url"])
     assert (url.scheme, url.netloc) == ("https", "receiver.example.test")
     assert url.path.startswith("/webhook/")
-
-
-async def test_capture_without_content_type_can_be_inspected_losslessly(client):
-    endpoint = await create_endpoint(client)
-    body = b"\xff\xfe raw"
-    capture = await client.post(webhook_path(endpoint), content=body)
-    assert capture.status_code == 200, capture.text
-    response = await client.get(f"{ENDPOINTS}{endpoint['id']}/requests")
-    assert response.status_code == 200, response.text
-    (record,) = response.json()["requests"]
-    response = await client.get(f"/api/requests/{record['id']}")
-    assert response.status_code == 200, response.text
-    detail = response.json()
-    assert detail["content_type"] == "application/octet-stream"
-    assert detail["body_encoding"] == "base64"
-    assert b64decode(detail["body"], validate=True) == body
 
 
 @pytest.mark.parametrize("times_out", [False, True], ids=["delivered", "timeout"])

@@ -1,6 +1,7 @@
 """Holds /webhook/{token} paths - receive webhooks."""
 
 import hashlib
+import json
 import logging
 
 from fastapi import APIRouter, HTTPException, Request, status
@@ -14,6 +15,10 @@ logger = logging.getLogger(__name__)
 MAX_WEBHOOK_BYTES = 1024 * 1024
 
 router = APIRouter(prefix="/webhook", tags=["webhook"])
+
+
+def reject_json_constant(value: str) -> None:
+    raise ValueError(f"Invalid JSON constant: {value}")
 
 
 @router.post("/{token}", status_code=status.HTTP_200_OK)
@@ -38,6 +43,16 @@ async def receive_webhook(
         body.extend(chunk)
 
     headers = dict(request.headers)
+    content_type = headers.get("content-type", "")
+    media_type = content_type.partition(";")[0].strip().lower()
+    if media_type != "application/json":
+        raise HTTPException(status_code=415, detail="Expected application/json")
+
+    try:
+        json.loads(body.decode("utf-8"), parse_constant=reject_json_constant)
+    except (ValueError, RecursionError):
+        raise HTTPException(status_code=400, detail="Malformed JSON body") from None
+
     for name in ("authorization", "proxy-authorization", "cookie"):
         headers.pop(name, None)
 
@@ -46,7 +61,7 @@ async def receive_webhook(
         method=request.method,
         headers=headers,
         query_params=dict(request.query_params),
-        content_type=headers.get("content-type") or "application/octet-stream",
+        content_type=content_type,
         body=bytes(body),
     )
     session.add(capture)
