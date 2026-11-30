@@ -86,7 +86,9 @@ async function openCapturedRequest() {
     .mockResolvedValueOnce(Response.json({ requests: [summary] }))
     .mockResolvedValueOnce(Response.json(detail));
   await submitEndpoint("Demo");
+  expect(container.querySelector('[role="status"]')?.textContent).toContain("Created Demo.");
   await click("Demo");
+  expect(buttonContaining("Demo")?.getAttribute("aria-current")).toBe("true");
   await click(summary.id);
 }
 
@@ -95,10 +97,12 @@ test("creates an endpoint, inspects a captured request, and returns to the list"
   expect(container.textContent).toContain(endpoint.webhook_url);
   expect(container.textContent).toContain("Request " + summary.id);
   for (const value of [detail.method, detail.headers["x-event"], detail.query_params.source, detail.content_type, detail.body, detail.received_at]) {
-    expect(container.querySelector("code[contenteditable]")?.textContent).toContain(value);
+    expect(container.querySelector(".payload code")?.textContent).toContain(value);
   }
 
+  expect(document.activeElement?.textContent).toContain(summary.id);
   await click("Back to requests");
+  expect(document.activeElement).toBe(buttonContaining(summary.id));
   expect(buttonContaining(summary.id)).toBeDefined();
   expect(container.textContent).not.toContain(detail.body);
 });
@@ -159,4 +163,24 @@ test("opens an active endpoint restored from the backend", async () => {
   fetchMock.mockResolvedValueOnce(Response.json({ requests: [summary] }));
   await click(endpoint.id);
   expect(buttonContaining(summary.id)).toBeDefined();
+});
+
+test("returns focus to Requests when polling fails and preserves focus on retry", async () => {
+  vi.useFakeTimers();
+  await openCapturedRequest();
+  fetchMock
+    .mockResolvedValueOnce(Response.json({}, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ requests: [summary] }));
+
+  await act(async () => vi.advanceTimersByTimeAsync(2_500));
+  await click("Back to requests");
+  expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/retrying automatically/i);
+  expect(document.activeElement).toBe(container.querySelector("#requests-heading"));
+
+  const name = container.querySelector<HTMLInputElement>("#endpoint-name");
+  if (!name) throw new Error("Expected the endpoint name input");
+  name.focus();
+  await act(async () => vi.advanceTimersByTimeAsync(2_500));
+  expect(buttonContaining(summary.id)).toBeDefined();
+  expect(document.activeElement).toBe(name);
 });
