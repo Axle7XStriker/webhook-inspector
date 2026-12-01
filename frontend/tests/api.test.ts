@@ -127,3 +127,35 @@ test("forwards the same-origin replay route to FastAPI", async () => {
     }),
   ]));
 });
+
+test("waits for the first create response before sending a second create when Web Locks are available", async () => {
+  let tail = Promise.resolve();
+  const locks = {
+    request<T>(_name: string, run: () => Promise<T>): Promise<T> {
+      const result = tail.then(run);
+      tail = result.then(() => undefined, () => undefined);
+      return result;
+    },
+  };
+  vi.stubGlobal("navigator", { locks });
+  let finishFirst: (response: Response) => void = () => {};
+  const firstResponse = new Promise<Response>((resolve) => {
+    finishFirst = resolve;
+  });
+  const fetchMock = vi.fn<typeof fetch>()
+    .mockReturnValueOnce(firstResponse)
+    .mockResolvedValueOnce(Response.json({ ...endpoint, name: "Second" }, { status: 201 }));
+  vi.stubGlobal("fetch", fetchMock);
+
+  const first = createEndpoint("Demo");
+  const second = createEndpoint("Second");
+  await Promise.resolve();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+
+  finishFirst(Response.json(endpoint, { status: 201 }));
+  await expect(Promise.all([first, second])).resolves.toEqual([
+    endpoint,
+    { ...endpoint, name: "Second" },
+  ]);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
