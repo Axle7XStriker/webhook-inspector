@@ -40,8 +40,8 @@ nextjs/
 
 ## Intentionally excluded
 
-Authentication, data fetching, a database, CI, formatting tools beyond
-ESLint. Add those from compatible add-ons or your product repository.
+User accounts and sign-in are outside the dashboard. FastAPI owns browser
+sessions and stores endpoint data.
 
 ## Prerequisites
 
@@ -64,6 +64,14 @@ npm run dev
 ```
 
 The development server listens on `http://127.0.0.1:3000`.
+
+## Deployment
+
+Serve Next.js on the public HTTPS dashboard origin and set `BACKEND_ORIGIN`
+to FastAPI’s internal origin at build and runtime. The dashboard uses the
+existing same-origin `/api` rewrites. Forward request cookies and response
+`Set-Cookie` headers, and bypass shared caching for browser API routes.
+Set FastAPI’s `DASHBOARD_ORIGIN` to the public dashboard origin. [Backend deployment setup](../backend/README.md#first-deployment)
 
 ## Verify
 
