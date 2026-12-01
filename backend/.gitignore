@@ -13,3 +13,6 @@ venv/
 .mypy_cache/
 .ruff_cache/
 .tox/
+
+# Database
+*.db
