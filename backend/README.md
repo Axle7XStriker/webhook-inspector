@@ -35,10 +35,11 @@ set local values.
 ## Webhook capture
 
 Send a POST to the URL returned by endpoint creation. The URL uses
-`/webhook/{token}` and accepts bodies up to 1 MiB. Requests without a
-`Content-Type` header are stored as `application/octet-stream`. Request
-details include `body_encoding`, which is `utf-8` for text or `base64` for
-binary bodies.
+`/webhook/{token}` and accepts UTF-8 JSON bodies up to 1 MiB. Set
+`Content-Type: application/json`. The route returns HTTP 400 for malformed
+JSON, HTTP 415 for a missing or unsupported content type, and HTTP 413 for a
+body over 1 MiB. Request details include `body_encoding`, which is `utf-8`
+for text or `base64` for binary bodies in existing captures.
 
 ## Setup and usage
 
