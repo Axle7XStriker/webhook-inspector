@@ -2,19 +2,21 @@
 
 import hashlib
 import socket
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import select
 
 from app.db import get_engine, get_session_maker
 from app.main import app
 from app.models.endpoints import Endpoint
 from app.models.requests import Replay
 from app.models.requests import Request as CapturedRequest
+from app.models.sessions import BrowserSession
 
 ENDPOINTS = "/api/endpoints/"
 JSON_HEADERS = {"Content-Type": "application/json"}
@@ -23,6 +25,10 @@ BODY = b'{"event":  "created"}\n'
 
 @pytest.fixture
 async def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("DASHBOARD_ORIGIN", "https://testserver")
+    monkeypatch.setenv(
+        "WEBHOOK_TOKEN_KEYS", '{"v1":"dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHQ="}'
+    )
     monkeypatch.setenv(
         "DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'contract.db'}"
     )
@@ -34,7 +40,8 @@ async def client(tmp_path, monkeypatch):
             transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
             async with httpx.AsyncClient(
                 transport=transport,
-                base_url="http://testserver",
+                base_url="https://testserver",
+                headers={"Origin": "https://testserver"},
                 follow_redirects=False,
             ) as client:
                 yield client
@@ -45,7 +52,8 @@ async def client(tmp_path, monkeypatch):
 
 
 async def create_endpoint(client):
-    response = await client.post(ENDPOINTS)
+    response = await client.post(ENDPOINTS, json={"name": " Order events "})
+    assert response.json().get("name") == "Order events", response.text
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -112,17 +120,19 @@ async def test_create_endpoints_returns_distinct_active_endpoints(client):
         datetime.fromisoformat(endpoint["created_at"])
 
 
-async def test_endpoint_persists_only_a_hash_of_the_token(client):
+async def test_endpoint_persists_hash_and_ciphertext_of_the_token(client):
     endpoint = await create_endpoint(client)
     token = webhook_path(endpoint).rsplit("/", 1)[-1]
 
     async def stored_hash():
         async with get_session_maker()() as session:
             row = await session.get(Endpoint, UUID(endpoint["id"]))
-            return row.token_hash
+            return row.token_hash, row.token_ciphertext
 
     # Check the stored representation because database disclosure is the threat.
-    assert await stored_hash() == hashlib.sha256(token.encode()).hexdigest()
+    digest, ciphertext = await stored_hash()
+    assert digest == hashlib.sha256(token.encode()).hexdigest()
+    assert token not in ciphertext
 
 
 async def test_documented_ingress_path_accepts_webhooks(client):
@@ -161,16 +171,8 @@ async def test_list_endpoints_returns_created_endpoint_records(client):
     assert isinstance(response.json(), list)
     records = {record["id"]: record for record in response.json()}
     assert records == {
-        first["id"]: {
-            "id": first["id"],
-            "created_at": first["created_at"],
-            "is_active": True,
-        },
-        second["id"]: {
-            "id": second["id"],
-            "created_at": second["created_at"],
-            "is_active": False,
-        },
+        first["id"]: first,
+        second["id"]: {**second, "is_active": False},
     }
 
 
@@ -305,16 +307,19 @@ async def test_request_detail_returns_original_capture(client, captured_request)
 
 
 async def test_request_detail_rejects_unknown_id(client):
+    await create_endpoint(client)
     response = await client.get(f"/api/requests/{uuid4()}")
     assert response.status_code == 404, response.text
 
 
 async def test_request_detail_rejects_malformed_id(client):
+    await create_endpoint(client)
     response = await client.get("/api/requests/invalid-id")
     assert response.status_code == 422, response.text
 
 
 async def test_replay_rejects_unknown_request(client, blocked_egress):
+    await create_endpoint(client)
     response = await client.post(f"/api/requests/{uuid4()}/replay", json={})
     # A typed replay body may be validated before resolving the request ID.
     assert response.status_code in {404, 422}, response.text
@@ -387,3 +392,104 @@ async def test_replay_returns_a_persisted_outcome(
         assert stored.response_status == result["response_status"]
         assert stored.error_category == result["error_category"]
         assert stored.duration_ms == result["duration_ms"]
+
+
+async def test_session_cookie_isolates_inspection_and_replay(
+    client, captured_request, blocked_egress
+):
+    endpoint, request_id = captured_request
+    async with httpx.AsyncClient(
+        transport=client._transport, base_url=client.base_url, headers=client.headers
+    ) as other:
+        assert (await other.get(ENDPOINTS)).json() == []
+        assert (await other.get(f"/api/requests/{request_id}")).status_code == 401
+        foreign = await create_endpoint(other)
+        assert (await other.get(ENDPOINTS)).json() == [foreign]
+        assert (
+            await other.get(f"{ENDPOINTS}{endpoint['id']}/requests")
+        ).status_code == 404
+        assert (await other.get(f"/api/requests/{request_id}")).status_code == 404
+        response = await other.post(
+            f"/api/requests/{request_id}/replay",
+            json={"destination_url": "https://receiver.example.test/hooks"},
+        )
+        assert response.status_code == 404
+    assert (await client.get(ENDPOINTS)).json() == [endpoint]
+
+
+async def test_failed_create_does_not_issue_cookie(client):
+    response = await client.post(
+        ENDPOINTS, json={"name": "Test"}, headers={"Origin": "https://foreign.example"}
+    )
+    assert response.status_code == 403
+    assert "set-cookie" not in response.headers
+    response = await client.post(ENDPOINTS, json={"name": "  "})
+    assert response.status_code == 422
+    assert "set-cookie" not in response.headers
+    async with get_session_maker()() as db:
+        assert await db.scalar(select(BrowserSession)) is None
+
+
+async def test_cookie_lifetime_and_renewal(client, monkeypatch):
+    from app.routers import endpoints
+
+    now = datetime(2030, 1, 1, tzinfo=UTC)
+    monkeypatch.setattr(endpoints, "utc_now", lambda: now)
+    first = await client.post(ENDPOINTS, json={"name": "First"})
+    assert first.status_code == 201, first.text
+    assert "Max-Age=2592000" in first.headers["set-cookie"]
+    assert all(
+        flag in first.headers["set-cookie"]
+        for flag in ("Secure", "HttpOnly", "SameSite=lax")
+    )
+    cookie = client.cookies["__Host-wi_session"]
+    async with get_session_maker()() as db:
+        owner = await db.scalar(select(BrowserSession))
+        assert owner.credential_digest == hashlib.sha256(cookie.encode()).hexdigest()
+    second = await client.post(ENDPOINTS, json={"name": "Second"})
+    assert second.status_code == 201
+    assert "set-cookie" not in second.headers
+    now += timedelta(days=25)
+    assert "set-cookie" not in (await client.get(ENDPOINTS)).headers
+    renewed = await client.post(ENDPOINTS, json={"name": "Renewed"})
+    assert "Max-Age=2592000" in renewed.headers["set-cookie"]
+    assert client.cookies["__Host-wi_session"] == cookie
+    assert datetime.fromisoformat(renewed.json()["expires_at"]) == now + timedelta(
+        days=7
+    )
+
+
+async def test_expiry_during_ingest_rejects_capture(client, monkeypatch):
+    from app.routers import webhook
+
+    endpoint = await create_endpoint(client)
+    deadline = datetime.fromisoformat(endpoint["expires_at"])
+    now = deadline - timedelta(seconds=1)
+    monkeypatch.setattr(webhook, "utc_now", lambda: now)
+
+    async def body():
+        nonlocal now
+        yield BODY
+        now = deadline
+
+    response = await client.post(
+        webhook_path(endpoint), headers=JSON_HEADERS, content=body()
+    )
+    assert response.status_code == 404, response.text
+    assert (await client.get(f"{ENDPOINTS}{endpoint['id']}/requests")).json() == {
+        "requests": []
+    }
+
+
+async def test_tampered_token_fails_closed(client):
+    endpoint = await create_endpoint(client)
+    async with get_session_maker()() as db:
+        row = await db.get(Endpoint, UUID(endpoint["id"]))
+        key, payload = row.token_ciphertext.split(".")
+        row.token_ciphertext = (
+            key + "." + ("B" if payload[0] == "A" else "A") + payload[1:]
+        )
+        await db.commit()
+    response = await client.get(ENDPOINTS)
+    assert response.status_code == 503
+    assert endpoint["webhook_url"] not in response.text

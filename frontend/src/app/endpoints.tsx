@@ -1,47 +1,28 @@
 "use client";
 
-import { useEffect, useState, type SubmitEvent } from "react";
-import { createEndpoint, listEndpoints, type EndpointId, type EndpointSummary, type WebhookEndpoint } from "@/lib/api";
+import { useState, type SubmitEvent } from "react";
+import { createEndpoint, type EndpointId, type WebhookEndpoint } from "@/lib/api";
 
-type EndpointListItem = WebhookEndpoint & { name: string };
 type CreateState =
   | { kind: "idle" | "submitting" | "error" }
   | { kind: "created"; name: string };
 
 export default function Endpoints({
+  endpoints,
+  listState,
   selectedId,
   onSelectEndpoint,
+  onRefresh,
 }: {
+  endpoints: WebhookEndpoint[];
+  listState: "loading" | "loaded" | "error";
   selectedId: EndpointId | null;
   onSelectEndpoint: (id: EndpointId) => void;
+  onRefresh: () => void;
 }) {
   const [nameInput, setNameInput] = useState("");
   const [createState, setCreateState] = useState<CreateState>({ kind: "idle" });
-  const [endpoints, setEndpoints] = useState<EndpointListItem[]>([]);
-  const [savedEndpoints, setSavedEndpoints] = useState<EndpointSummary[]>([]);
-  const [listState, setListState] = useState<"loading" | "loaded" | "error">("loading");
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    listEndpoints(signal).then(
-      (items) => {
-        if (signal.aborted) return;
-        setSavedEndpoints(items);
-        setListState("loaded");
-      },
-      () => {
-        if (!signal.aborted) setListState("error");
-      },
-    );
-    return () => controller.abort();
-  }, []);
-
-  const visibleEndpoints = new Map<EndpointId, EndpointSummary | EndpointListItem>();
-  for (const endpoint of savedEndpoints) visibleEndpoints.set(endpoint.id, endpoint);
-  for (const endpoint of endpoints) visibleEndpoints.set(endpoint.id, endpoint);
-
-  const activeEndpoints = [...visibleEndpoints.values()].filter((endpoint) => endpoint.is_active);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
   const isCreating = createState.kind === "submitting";
 
   async function onCreateEndpoint(event: SubmitEvent<HTMLFormElement>) {
@@ -52,11 +33,20 @@ export default function Endpoints({
     setCreateState({ kind: "submitting" });
     try {
       const endpoint = await createEndpoint(name);
-      setEndpoints((current) => [...current, { ...endpoint, name }]);
       setNameInput("");
-      setCreateState({ kind: "created", name });
+      setCreateState({ kind: "created", name: endpoint.name });
+      onRefresh();
     } catch {
       setCreateState({ kind: "error" });
+    }
+  }
+
+  async function copyUrl(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopyState("copied");
+    } catch {
+      setCopyState("error");
     }
   }
 
@@ -75,25 +65,42 @@ export default function Endpoints({
         {createState.kind === "created" && <p className="feedback success">Created {createState.name}.</p>}
       </div>
       {createState.kind === "error" && <p className="feedback error" role="alert">Could not create the endpoint. Try again.</p>}
-      <section className="panel-section" aria-labelledby="active-endpoints-heading">
-        <h3 id="active-endpoints-heading">Active endpoints</h3>
+      <section className="panel-section" aria-labelledby="endpoint-list-heading">
+        <h3 id="endpoint-list-heading">Your endpoints</h3>
         {listState === "loading" && <p role="status">Loading endpoints…</p>}
-        {listState === "error" && <p className="feedback error" role="alert">Could not load saved endpoints.</p>}
-        {listState === "loaded" && activeEndpoints.length === 0 && (
+        {listState === "error" && (
+          <>
+            <p className="feedback error" role="alert">Could not load saved endpoints.</p>
+            <button className="secondary" type="button" onClick={onRefresh}>Retry</button>
+          </>
+        )}
+        {listState === "loaded" && endpoints.length === 0 && (
           <p className="empty">Create an endpoint to start capturing webhooks.</p>
         )}
         <ul className="items">
-          {activeEndpoints.map((endpoint) => (
-            <li key={endpoint.id}>
+          {endpoints.map((endpoint) => (
+            <li key={endpoint.id} className="endpoint-item">
               <button className="item" type="button" aria-current={selectedId === endpoint.id ? "true" : undefined} onClick={() => onSelectEndpoint(endpoint.id)}>
-                {"name" in endpoint ? (
-                  <><strong>{endpoint.name}</strong><code>{endpoint.webhook_url}</code></>
-                ) : <code>{endpoint.id}</code>}
+                <strong>{endpoint.name}</strong>
+                <code>{endpoint.webhook_url}</code>
+                <span className="item-caption">{endpoint.is_active ? "Active" : "Inactive"}</span>
                 {selectedId === endpoint.id && <span className="item-caption" aria-hidden="true">Selected</span>}
+              </button>
+              <button
+                className="secondary"
+                type="button"
+                aria-label={`Copy URL for ${endpoint.name}`}
+                onClick={() => void copyUrl(endpoint.webhook_url)}
+              >
+                Copy URL
               </button>
             </li>
           ))}
         </ul>
+        <div role="status">
+          {copyState === "copied" && <p className="feedback success">Webhook URL copied.</p>}
+          {copyState === "error" && <p className="feedback error">Could not copy the URL. Select it to copy it manually.</p>}
+        </div>
       </section>
     </>
   );

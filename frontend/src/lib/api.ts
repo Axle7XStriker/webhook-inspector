@@ -14,13 +14,14 @@ function isRequestId(value: unknown): value is RequestId {
   return typeof value === "string" && uuidPattern.test(value);
 }
 
-export type EndpointSummary = {
+export type WebhookEndpoint = {
   id: EndpointId;
+  name: string;
+  webhook_url: string;
   created_at: string;
+  expires_at: string;
   is_active: boolean;
 };
-
-export type WebhookEndpoint = EndpointSummary & { webhook_url: string };
 
 export type RequestSummary = {
   id: RequestId;
@@ -80,44 +81,62 @@ async function requestJson(
   return response.json();
 }
 
-export async function createEndpoint(name: string): Promise<WebhookEndpoint> {
-  const value = await requestJson("/api/endpoints", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name }),
-  });
+function isHttpUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  try {
+    const { protocol } = new URL(value);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function isTimestamp(value: unknown): value is string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
+function parseWebhookEndpoint(value: unknown): WebhookEndpoint {
   if (
     !isRecord(value) ||
     !isEndpointId(value.id) ||
-    typeof value.webhook_url !== "string" ||
-    typeof value.created_at !== "string" ||
+    typeof value.name !== "string" ||
+    value.name.trim().length === 0 ||
+    !isHttpUrl(value.webhook_url) ||
+    !isTimestamp(value.created_at) ||
+    !isTimestamp(value.expires_at) ||
     typeof value.is_active !== "boolean"
   ) {
     throw new Error("Invalid endpoint response");
   }
   return {
     id: value.id,
+    name: value.name,
     webhook_url: value.webhook_url,
     created_at: value.created_at,
+    expires_at: value.expires_at,
     is_active: value.is_active,
   };
 }
 
-function isEndpointSummary(value: unknown): value is EndpointSummary {
-  return (
-    isRecord(value) &&
-    isEndpointId(value.id) &&
-    typeof value.created_at === "string" &&
-    typeof value.is_active === "boolean"
-  );
+export async function createEndpoint(name: string): Promise<WebhookEndpoint> {
+  async function create() {
+    const value = await requestJson("/api/endpoints", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    return parseWebhookEndpoint(value);
+  }
+
+  // Serialize first creates across tabs so they can reuse the cookie.
+  const locks = globalThis.navigator?.locks;
+  return locks ? locks.request("webhook-inspector:create-endpoint", create) : create();
 }
 
-export async function listEndpoints(signal?: AbortSignal): Promise<EndpointSummary[]> {
+export async function listEndpoints(signal?: AbortSignal): Promise<WebhookEndpoint[]> {
   const value = await requestJson("/api/endpoints", { signal });
-  if (!Array.isArray(value) || !value.every(isEndpointSummary)) {
-    throw new Error("Invalid endpoint list response");
-  }
-  return value;
+  if (!Array.isArray(value)) throw new Error("Invalid endpoint list response");
+  return value.map(parseWebhookEndpoint);
 }
 
 export async function listEndpointRequests(

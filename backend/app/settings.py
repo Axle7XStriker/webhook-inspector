@@ -1,7 +1,7 @@
 from typing import Annotated
 
 from fastapi import Depends
-from pydantic import AnyHttpUrl
+from pydantic import AnyHttpUrl, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     )
 
     webhook_public_origin: AnyHttpUrl = AnyHttpUrl("http://127.0.0.1:8000")
+    dashboard_origin: AnyHttpUrl = AnyHttpUrl("http://127.0.0.1:3000")
+    webhook_token_key_id: str = "v1"
+    webhook_token_keys: dict[str, SecretStr] = {}
     git_sha: str = "dev"
     app_env: str = "local"
     sqlite_file_name: str = "database.db"

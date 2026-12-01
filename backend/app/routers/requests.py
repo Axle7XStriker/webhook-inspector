@@ -11,12 +11,13 @@ from typing import Literal
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import AnyHttpUrl, BaseModel
 
 from app.db import SessionDep
 from app.models.requests import Replay, ReplayStatus
 from app.models.requests import Request as CapturedRequest
+from app.ownership import OwnedSession, get_owned_capture, require_dashboard_origin
 from app.routers.webhook import MAX_WEBHOOK_BYTES
 
 logger = logging.getLogger(__name__)
@@ -50,10 +51,10 @@ class ReplayRequestResponse(BaseModel):
 
 
 @router.get("/{id}")
-async def get_request(id: UUID, session: SessionDep) -> GetRequestResponse:
-    capture = await session.get(CapturedRequest, id)
-    if capture is None:
-        raise HTTPException(status_code=404, detail="Request not found")
+async def get_request(
+    id: UUID, session: SessionDep, browser_session: OwnedSession
+) -> GetRequestResponse:
+    capture = await get_owned_capture(id, session, browser_session)
 
     encoding: Literal["utf-8", "base64"] = "utf-8"
     try:
@@ -111,13 +112,11 @@ async def deliver_replay(capture: CapturedRequest, destination: httpx.URL) -> in
         return response.status_code
 
 
-@router.post("/{id}/replay")
+@router.post("/{id}/replay", dependencies=[Depends(require_dashboard_origin)])
 async def replay_request(
-    id: UUID, payload: ReplayInput, session: SessionDep
+    id: UUID, payload: ReplayInput, session: SessionDep, browser_session: OwnedSession
 ) -> ReplayRequestResponse:
-    capture = await session.get(CapturedRequest, id)
-    if capture is None:
-        raise HTTPException(status_code=404, detail="Request not found")
+    capture = await get_owned_capture(id, session, browser_session)
 
     destination = httpx.URL(str(payload.destination_url))
     if destination.userinfo:
