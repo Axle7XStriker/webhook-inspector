@@ -111,6 +111,8 @@ button[aria-disabled="true"]:active { transform: none; }
 }
 
 .empty + .items:not(:empty) { margin-top: .75rem; }
+.endpoint-item { display: grid; gap: .375rem; }
+.endpoint-item .secondary { justify-self: start; }
 .feedback { margin-block: .75rem; border-inline-start: .25rem solid currentColor; }
 .success { color: var(--success); }
 .error { color: var(--error); }

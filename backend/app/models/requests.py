@@ -24,7 +24,9 @@ class Request(SQLModel, table=True):
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
 
-    endpoint_id: uuid.UUID = Field(foreign_key="endpoints.id", nullable=False)
+    endpoint_id: uuid.UUID = Field(
+        foreign_key="endpoints.id", nullable=False, index=True, ondelete="CASCADE"
+    )
     endpoint: "Endpoint" = Relationship(back_populates="requests")
 
     # HTTP method used to send the request
@@ -54,7 +56,9 @@ class Replay(SQLModel, table=True):
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
 
-    request_id: uuid.UUID = Field(foreign_key="requests.id", nullable=False)
+    request_id: uuid.UUID = Field(
+        foreign_key="requests.id", nullable=False, index=True, ondelete="CASCADE"
+    )
     request: "Request" = Relationship(back_populates="replays")
 
     # URL of the destination to send the replay to
@@ -73,4 +77,4 @@ class Replay(SQLModel, table=True):
     error_category: str = Field(nullable=True)
 
     # Replay attempt time
-    sent_at: datetime = Field(default_factory=datetime.utcnow)
+    sent_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

@@ -8,8 +8,10 @@ import Home from "../src/app/page";
 
 const endpoint = {
   id: "00000000-0000-4000-8000-000000000001",
+  name: "Demo",
   webhook_url: "https://hooks.example.test/webhook/test",
   created_at: "2026-11-28T12:00:00Z",
+  expires_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
   is_active: true,
 };
 const summary = {
@@ -83,6 +85,7 @@ async function openCapturedRequest() {
   await renderInspector();
   fetchMock
     .mockResolvedValueOnce(Response.json(endpoint, { status: 201 }))
+    .mockResolvedValueOnce(Response.json([endpoint]))
     .mockResolvedValueOnce(Response.json({ requests: [summary] }))
     .mockResolvedValueOnce(Response.json(detail));
   await submitEndpoint("Demo");
@@ -107,6 +110,22 @@ test("creates an endpoint, inspects a captured request, and returns to the list"
   expect(container.textContent).not.toContain(detail.body);
 });
 
+test("keeps the refreshed list when an earlier load finishes after creation", async () => {
+  vi.useFakeTimers();
+  fetchMock
+    .mockReturnValueOnce(new Promise((resolve) => {
+      window.setTimeout(() => resolve(Response.json([])), 1_000);
+    }))
+    .mockResolvedValueOnce(Response.json(endpoint, { status: 201 }))
+    .mockResolvedValueOnce(Response.json([endpoint]));
+  await act(async () => root.render(<Home />));
+  await submitEndpoint(endpoint.name);
+  expect(buttonContaining(endpoint.name)).toBeDefined();
+
+  await act(async () => vi.advanceTimersByTimeAsync(1_000));
+  expect(buttonContaining(endpoint.name)).toBeDefined();
+});
+
 test("shows a failed creation and preserves the entered name", async () => {
   await renderInspector();
   fetchMock.mockResolvedValueOnce(Response.json({}, { status: 503 }));
@@ -121,6 +140,7 @@ test("polls the selected endpoint and displays events captured after selection",
   await renderInspector();
   fetchMock
     .mockResolvedValueOnce(Response.json(endpoint, { status: 201 }))
+    .mockResolvedValueOnce(Response.json([endpoint]))
     .mockResolvedValueOnce(Response.json({ requests: [] }))
     .mockResolvedValueOnce(Response.json({ requests: [summary] }));
 
@@ -158,11 +178,45 @@ test("replays a captured request and displays the destination outcome", async ()
   expect(container.textContent).toContain("202");
 });
 
-test("opens an active endpoint restored from the backend", async () => {
-  await renderInspector([{ id: endpoint.id, created_at: endpoint.created_at, is_active: true }]);
+test("shows a restored endpoint's name, URL, and status", async () => {
+  await renderInspector([endpoint]);
+  const item = buttonContaining(endpoint.name);
+  expect(item?.textContent).toContain(endpoint.webhook_url);
+  expect(item?.textContent).toContain("Active");
   fetchMock.mockResolvedValueOnce(Response.json({ requests: [summary] }));
-  await click(endpoint.id);
+  await click(endpoint.name);
   expect(buttonContaining(summary.id)).toBeDefined();
+});
+
+test("copies a restored endpoint's webhook URL", async () => {
+  const writeText = vi.fn<(value: string) => Promise<void>>().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  await renderInspector([endpoint]);
+  await click("Copy URL");
+  expect(writeText).toHaveBeenCalledWith(endpoint.webhook_url);
+  expect(container.textContent).toContain("Webhook URL copied.");
+});
+
+test("shows inactive endpoints in the owner's list", async () => {
+  await renderInspector([{ ...endpoint, is_active: false }]);
+  expect(buttonContaining(endpoint.name)?.textContent).toContain("Inactive");
+});
+
+test("clears the selected endpoint and capture when it expires, even if refresh fails", async () => {
+  vi.useFakeTimers();
+  await renderInspector([{ ...endpoint, expires_at: new Date(Date.now() + 1_000).toISOString() }]);
+  fetchMock
+    .mockResolvedValueOnce(Response.json({ requests: [summary] }))
+    .mockResolvedValueOnce(Response.json(detail));
+  await click(endpoint.name);
+  await click(summary.id);
+  expect(container.textContent).toContain(detail.body);
+
+  fetchMock.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+  await act(async () => vi.advanceTimersByTimeAsync(1_000));
+  expect(buttonContaining(endpoint.name)).toBeUndefined();
+  expect(container.textContent).not.toContain(detail.body);
+  expect(container.textContent).toContain("Select an endpoint to see its requests.");
 });
 
 test("returns focus to Requests when polling fails and preserves focus on retry", async () => {

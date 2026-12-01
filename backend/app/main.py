@@ -19,3 +19,11 @@ app.include_router(endpoints.router)
 app.include_router(health.router)
 app.include_router(requests.router)
 app.include_router(webhook.router)
+
+
+@app.middleware("http")
+async def prevent_dashboard_caching(request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith(("/api/endpoints", "/api/requests")):
+        response.headers["Cache-Control"] = "private, no-store"
+    return response

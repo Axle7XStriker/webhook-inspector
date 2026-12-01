@@ -1,15 +1,16 @@
 """Holds /webhook/{token} paths - receive webhooks."""
 
-import hashlib
 import json
 import logging
 
 from fastapi import APIRouter, HTTPException, Request, status
+from sqlalchemy import insert, literal
 from sqlmodel import select
 
 from app.db import SessionDep
 from app.models.endpoints import Endpoint
 from app.models.requests import Request as RequestModel
+from app.ownership import credential_digest, utc_now
 
 logger = logging.getLogger(__name__)
 MAX_WEBHOOK_BYTES = 1024 * 1024
@@ -26,14 +27,13 @@ async def receive_webhook(
     token: str, request: Request, session: SessionDep
 ) -> dict[str, str]:
 
-    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
-    result = await session.execute(
-        select(Endpoint).where(
-            Endpoint.token_hash == token_hash, Endpoint.is_active.is_(True)
-        )
+    token_hash = credential_digest(token)
+    eligible = select(Endpoint.id).where(
+        Endpoint.token_hash == token_hash,
+        Endpoint.is_active.is_(True),
+        Endpoint.expires_at > utc_now(),
     )
-    endpoint = result.scalar_one_or_none()
-    if endpoint is None:
+    if await session.scalar(eligible) is None:
         raise HTTPException(status_code=404, detail="Endpoint not found")
 
     body = bytearray()
@@ -56,17 +56,37 @@ async def receive_webhook(
     for name in ("authorization", "proxy-authorization", "cookie"):
         headers.pop(name, None)
 
-    capture = RequestModel(
-        endpoint_id=endpoint.id,
-        method=request.method,
-        headers=headers,
-        query_params=dict(request.query_params),
-        content_type=content_type,
-        body=bytes(body),
+    now = utc_now()
+    table = RequestModel.__table__
+    fields = {
+        "method": request.method,
+        "headers": headers,
+        "query_params": dict(request.query_params),
+        "content_type": content_type,
+        "body": bytes(body),
+        "received_at": now,
+    }
+    values = [
+        literal(value, type_=table.c[field].type) for field, value in fields.items()
+    ]
+    statement = (
+        insert(table)
+        .from_select(
+            ["endpoint_id", *fields],
+            select(Endpoint.id, *values).where(
+                Endpoint.token_hash == token_hash,
+                Endpoint.is_active.is_(True),
+                Endpoint.expires_at > now,
+            ),
+        )
+        .returning(table.c.id)
     )
-    session.add(capture)
     try:
+        if await session.scalar(statement) is None:
+            raise HTTPException(status_code=404, detail="Endpoint not found")
         await session.commit()
+    except HTTPException:
+        raise
     except Exception:
         await session.rollback()
         logger.exception("Could not store webhook capture")

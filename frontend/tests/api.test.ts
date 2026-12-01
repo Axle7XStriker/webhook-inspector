@@ -12,8 +12,10 @@ import {
 
 const endpoint = {
   id: "00000000-0000-4000-8000-000000000001",
+  name: "Demo",
   webhook_url: "https://hooks.example.test/webhook/test",
   created_at: "2026-11-28T12:00:00Z",
+  expires_at: "2026-12-05T12:00:00Z",
   is_active: true,
 };
 const summary = {
@@ -57,21 +59,29 @@ test("creates an endpoint and retrieves its summary and original request", async
   expect(fetchMock.mock.calls[2]?.[0]).toBe(`/api/requests/${summary.id}`);
 });
 
-test("reads saved endpoint summaries", async () => {
-  const summary = { id: endpoint.id, created_at: endpoint.created_at, is_active: true };
+test("reads endpoint names, URLs, and expiry from the saved list", async () => {
   const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
-    Response.json([summary]),
+    Response.json([endpoint]),
   );
   vi.stubGlobal("fetch", fetchMock);
-  await expect(listEndpoints()).resolves.toEqual([summary]);
+  await expect(listEndpoints()).resolves.toEqual([endpoint]);
   expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/endpoints");
 });
 
-test("rejects malformed endpoint data", async () => {
-  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(
-    Response.json({ ...endpoint, id: "invalid" }, { status: 201 }),
-  ));
+test.each([
+  ["id", "invalid"],
+  ["name", ""],
+  ["webhook_url", "javascript:alert(1)"],
+  ["created_at", "invalid"],
+  ["expires_at", "invalid"],
+  ["is_active", "yes"],
+])("rejects a malformed %s in both endpoint responses", async (field, value) => {
+  const malformed = { ...endpoint, [field]: value };
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(malformed, { status: 201 }))
+    .mockResolvedValueOnce(Response.json([malformed])));
   await expect(createEndpoint("Demo")).rejects.toThrow("Invalid endpoint response");
+  await expect(listEndpoints()).rejects.toThrow("Invalid endpoint response");
 });
 
 test("exposes backend HTTP failures with their status", async () => {
