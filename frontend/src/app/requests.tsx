@@ -105,7 +105,6 @@ export default function Requests({ endpoint }: { endpoint?: WebhookEndpoint }) {
         <RequestViewer
           key={requestId}
           requestId={requestId}
-          captureUrl={endpoint.webhook_url}
         />
       ) : (
         <section className="panel request-pane" aria-labelledby="detail-heading">
@@ -117,29 +116,7 @@ export default function Requests({ endpoint }: { endpoint?: WebhookEndpoint }) {
   );
 }
 
-function formatRequest(details: RequestDetails, captureUrl: string) {
-  const path = URL.canParse(captureUrl) ? new URL(captureUrl).pathname : captureUrl;
-  const query = new URLSearchParams();
-  for (const [key, value] of Object.entries(details.query_params)) {
-    query.append(key, typeof value === "string" ? value : JSON.stringify(value));
-  }
-  const headers = Object.entries(details.headers);
-  if (details.content_type && !headers.some(([name]) => name.toLowerCase() === "content-type")) {
-    headers.push(["Content-Type", details.content_type]);
-  }
-  const target = query.size ? `${path}?${query}` : path;
-  return [
-    `${details.method} ${target}`,
-    ...headers.map(([name, value]) => `${name}: ${typeof value === "string" ? value : JSON.stringify(value)}`),
-    "",
-    details.body,
-  ].join("\n");
-}
-
-function RequestViewer({ requestId, captureUrl }: {
-  requestId: RequestId;
-  captureUrl: string;
-}) {
+function RequestViewer({ requestId }: { requestId: RequestId }) {
   const [details, setDetails] = useState<LoadState<RequestDetails>>({ kind: "loading" });
   const [isEditing, setIsEditing] = useState(false);
   const [editedText, setEditedText] = useState<string | null>(null);
@@ -170,7 +147,7 @@ function RequestViewer({ requestId, captureUrl }: {
     return () => controller.abort();
   }, [requestId]);
 
-  const preview = details.kind === "loaded" ? editedText ?? formatRequest(details.data, captureUrl) : "";
+  const preview = details.kind === "loaded" ? editedText ?? JSON.stringify(details.data, null, 2) : "";
 
   return (
     <section className="panel request-pane" aria-labelledby="detail-heading">

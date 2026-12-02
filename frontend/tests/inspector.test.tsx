@@ -112,9 +112,8 @@ test("creates an endpoint and keeps the request list visible during inspection",
   await openCapturedRequest();
   expect(container.textContent).toContain(endpoint.webhook_url);
   expect(container.textContent).toContain("Request " + summary.id);
-  for (const value of [detail.method, detail.headers["x-event"], detail.query_params.source, detail.content_type, detail.body]) {
-    expect(container.querySelector<HTMLTextAreaElement>("textarea.payload")?.value).toContain(value);
-  }
+  const preview = container.querySelector<HTMLTextAreaElement>("textarea.payload");
+  expect(JSON.parse(preview?.value ?? "null")).toEqual(detail);
 
   expect(container.querySelector(`time[datetime="${detail.received_at}"]`)).not.toBeNull();
   expect(document.activeElement?.textContent).toContain(summary.id);
@@ -174,7 +173,7 @@ test("replays a captured request and displays the destination outcome", async ()
   await click("Edit preview");
   expect(container.querySelector("textarea")).toBe(editor);
   expect(editor.readOnly).toBe(false);
-  expect(editor.value).toContain("x-event: created");
+  expect(JSON.parse(editor.value)).toEqual(detail);
   expect(editor.value).toContain(detail.body);
   expect(document.activeElement).toBe(editor);
   await enterValue(editor, "Edited headers and body");

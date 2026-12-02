@@ -12,7 +12,7 @@
 body { margin:0; background:var(--canvas); color:var(--text) }
 .wrap { max-width:1260px; margin:auto; padding-inline:32px }
 .site-header { background:#171b1e; border-bottom:1px solid var(--line) }
-.site-header .wrap { min-height:68px; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; padding-block:10px }
+.site-header .wrap { min-height:68px; display:flex; justify-content:flex-start; align-items:center; gap:12px; padding-block:10px }
 .brand { display:flex; align-items:center; gap:12px; font-size:16px; font-weight:730 }
 .mark { display:grid; place-items:center; width:38px; height:38px; border-radius:9px; background:#bff2a7; color:#172110; font:700 17px var(--mono) }
 .workspace { max-width:1260px; margin:auto; padding:24px 32px }
