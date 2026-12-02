@@ -1,9 +1,11 @@
+import asyncio
 from uuid import UUID
 
 from sqlmodel import select
 
 from app.cleanup import purge_expired
 from app.db import get_session_maker
+from app.main import app
 from app.models.endpoints import Endpoint
 from app.models.requests import Replay, ReplayStatus
 from app.models.requests import Request as CapturedRequest
@@ -76,3 +78,22 @@ async def test_cleanup_removes_expired_data_in_batches(client):
         assert (await session.scalars(select(BrowserSession.id))).all() == [
             live_owner_id
         ]
+
+
+async def test_lifespan_runs_cleanup_when_enabled(client, monkeypatch):
+    endpoint = await create_endpoint(client)
+    endpoint_id = UUID(endpoint["id"])
+    async with get_session_maker()() as session:
+        row = await session.get(Endpoint, endpoint_id)
+        assert row is not None
+        row.expires_at = utc_now()
+        await session.commit()
+
+    monkeypatch.setenv("CLEANUP_INTERVAL_SECONDS", "3600")
+    async with app.router.lifespan_context(app):
+        async with asyncio.timeout(5):
+            while True:
+                async with get_session_maker()() as session:
+                    if await session.get(Endpoint, endpoint_id) is None:
+                        break
+                await asyncio.sleep(0.01)
