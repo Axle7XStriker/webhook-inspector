@@ -1,7 +1,7 @@
 from typing import Annotated
 
 from fastapi import Depends
-from pydantic import AnyHttpUrl, SecretStr
+from pydantic import AnyHttpUrl, NonNegativeInt, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     webhook_token_keys: dict[str, SecretStr] = {}
     git_sha: str = "dev"
     app_env: str = "local"
+    cleanup_interval_seconds: NonNegativeInt = 0
     sqlite_file_name: str = "database.db"
     database_url: str = f"sqlite+aiosqlite:///{sqlite_file_name}"
 
