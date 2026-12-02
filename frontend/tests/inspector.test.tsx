@@ -94,13 +94,13 @@ async function submitEndpoint(name: string) {
   await click("Create Endpoint");
 }
 
-async function openCapturedRequest() {
+async function openCapturedRequest(captured = detail) {
   await renderInspector();
   fetchMock
     .mockResolvedValueOnce(Response.json(endpoint, { status: 201 }))
     .mockResolvedValueOnce(Response.json([endpoint]))
     .mockResolvedValueOnce(Response.json({ requests: [summary] }))
-    .mockResolvedValueOnce(Response.json(detail));
+    .mockResolvedValueOnce(Response.json(captured));
   await submitEndpoint("Demo");
   expect(container.querySelector(".creation-toast[role=status]")?.textContent).toContain("Created Demo.");
   await selectEndpoint();
@@ -119,6 +119,14 @@ test("creates an endpoint and keeps the request list visible during inspection",
   expect(document.activeElement?.textContent).toContain(summary.id);
   expect(buttonContaining(summary.id)?.getAttribute("aria-pressed")).toBe("true");
   expect(buttonContaining("Back to requests")).toBeUndefined();
+});
+
+test("displays a captured JSON body as a nested JSON value", async () => {
+  const body = { order: { id: 42 }, items: ["demo"], paid: false };
+  const capture = { ...detail, content_type: "application/json", body: JSON.stringify(body) };
+  await openCapturedRequest(capture);
+  const preview = container.querySelector<HTMLTextAreaElement>("textarea.payload");
+  expect(JSON.parse(preview?.value ?? "null")).toEqual({ ...capture, body });
 });
 
 test("keeps the refreshed list when an earlier load finishes after creation", async () => {

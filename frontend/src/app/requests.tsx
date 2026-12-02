@@ -116,6 +116,18 @@ export default function Requests({ endpoint }: { endpoint?: WebhookEndpoint }) {
   );
 }
 
+function formatRequestPreview(details: RequestDetails) {
+  let body: unknown = details.body;
+  if (details.body_encoding !== "base64") {
+    try {
+      body = JSON.parse(details.body);
+    } catch {
+      // Keep non-JSON bodies as captured text.
+    }
+  }
+  return JSON.stringify({ ...details, body }, null, 2);
+}
+
 function RequestViewer({ requestId }: { requestId: RequestId }) {
   const [details, setDetails] = useState<LoadState<RequestDetails>>({ kind: "loading" });
   const [isEditing, setIsEditing] = useState(false);
@@ -147,7 +159,7 @@ function RequestViewer({ requestId }: { requestId: RequestId }) {
     return () => controller.abort();
   }, [requestId]);
 
-  const preview = details.kind === "loaded" ? editedText ?? JSON.stringify(details.data, null, 2) : "";
+  const preview = details.kind === "loaded" ? editedText ?? formatRequestPreview(details.data) : "";
 
   return (
     <section className="panel request-pane" aria-labelledby="detail-heading">
