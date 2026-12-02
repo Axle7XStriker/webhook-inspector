@@ -27,8 +27,13 @@ backend/
 
 ## Environment variables
 
-Copy `.env.example` to `.env` for local configuration. Set `WEBHOOK_TOKEN_KEYS`
-to a JSON object that maps each key ID to a base64url-encoded 32-byte key.
+Copy `.env.example` to `.env` for local configuration. Set `DATABASE_URL`
+to a PostgreSQL connection string. For Neon, use the direct connection string
+from the Connect dialog and keep its TLS parameters. The role must be able to
+create tables in the database.
+
+Set `WEBHOOK_TOKEN_KEYS` to a JSON object that maps each key ID to a
+base64url-encoded 32-byte key.
 `WEBHOOK_TOKEN_KEY_ID` selects the key for new endpoints and defaults to `v1`.
 Generate a local value and save it as `WEBHOOK_TOKEN_KEYS` in `.env` so it survives restarts.
 
@@ -84,11 +89,10 @@ Expected response:
 
 ## First deployment
 
-Run one FastAPI instance and mount a persistent local volume for SQLite. Set
-`DATABASE_URL` to an absolute path on that volume, for example
-`sqlite+aiosqlite:////var/lib/webhook-inspector/database.db`. Start with a
-fresh file and let FastAPI create the schema. For an existing development
-database, use a new file path to keep the old data.
+Create an empty Neon database and store its direct connection string as
+`DATABASE_URL` in the backend host’s secrets. Run one FastAPI worker for the
+first startup. FastAPI creates the schema before serving requests. On
+Railway, the container uses `PORT` and needs no persistent volume.
 
 - Use HTTPS for both public origins. Set `DASHBOARD_ORIGIN` to the exact HTTPS
   dashboard origin and point `WEBHOOK_PUBLIC_ORIGIN` at the HTTPS webhook
@@ -115,7 +119,7 @@ uv run --locked python -m app.cleanup
 ```
 
 Schedule it hourly with the same working directory and `DATABASE_URL` as
-FastAPI. The job deletes expired sessions first. SQLite cascades those
+FastAPI. The job deletes expired sessions first. PostgreSQL cascades those
 deletions through endpoints, captures, and replays. Endpoint creation
 extends a session when necessary to preserve each endpoint’s full seven
 days. The job then deletes expired endpoints from sessions that remain.
@@ -123,9 +127,6 @@ days. The job then deletes expired endpoints from sessions that remain.
 Each batch limits the directly selected sessions or endpoints. Cascades can
 remove more rows. The command reports deleted sessions and endpoints
 removed by the second sweep. It can be rerun after an interruption.
-
-Use a fresh SQLite database with this schema. Startup table creation
-leaves the foreign key on an existing database as it was.
 
 ### Release smoke test
 
@@ -140,6 +141,13 @@ leaves the foreign key on an existing database as it was.
    Run cleanup twice. Confirm that the expired endpoint, its captures, and
    replay records are gone, that live rows survive, and that the second run
    reports zero deletions.
+
+## Run backend tests
+
+Set `TEST_DATABASE_URL` to a standard `postgresql://` URL for a disposable
+PostgreSQL database, then run `make test` from `backend/`. Use a direct
+connection. The test role needs permission to create schemas. The route and
+cleanup tests each create a temporary schema and drop it at teardown.
 
 ## Deps overview
 

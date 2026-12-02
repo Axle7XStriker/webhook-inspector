@@ -7,22 +7,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_PYTHON_DOWNLOADS=never \
     PATH="/app/.venv/bin:$PATH" \
-    DATABASE_URL=sqlite+aiosqlite:////data/webhook-inspector.db \
     CLEANUP_INTERVAL_SECONDS=86400
 
 WORKDIR /app
-RUN useradd --system --user-group --no-create-home --uid 10001 localuser \
-    && if ! command -v setpriv >/dev/null; then \
-        apt-get update \
-        && apt-get install -y --no-install-recommends util-linux \
-        && rm -rf /var/lib/apt/lists/*; \
-    fi
+RUN useradd --system --user-group --no-create-home --uid 10001 localuser
 
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-install-project --no-dev --no-cache \
-    && python -c "import sqlite3; sqlite3.connect(':memory:').execute(\"SELECT jsonb('{}')\")"
+RUN uv sync --locked --no-install-project --no-dev --no-cache
 
 COPY app/ app/
 COPY docker-entrypoint.sh /usr/local/bin/webhook-inspector-start
+USER localuser
 ENTRYPOINT ["/bin/sh", "/usr/local/bin/webhook-inspector-start"]
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--workers", "1", "--no-access-log"]

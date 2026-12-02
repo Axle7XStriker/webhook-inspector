@@ -5,8 +5,7 @@ from datetime import UTC, datetime
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Column
-from sqlalchemy.dialects.sqlite import JSONB
+from sqlalchemy import JSON, Column, DateTime
 from sqlmodel import Field, Relationship, SQLModel
 
 if TYPE_CHECKING:
@@ -33,10 +32,10 @@ class Request(SQLModel, table=True):
     method: str = Field(nullable=False)
 
     # HTTP headers sent with the request, with sensitive data redacted
-    headers: dict = Field(sa_column=Column(JSONB, nullable=False))
+    headers: dict = Field(sa_column=Column(JSON, nullable=False))
 
     # Query parameters sent with the request
-    query_params: dict = Field(sa_column=Column(JSONB, nullable=False))
+    query_params: dict = Field(sa_column=Column(JSON, nullable=False))
 
     # Original Content type of the request body
     content_type: str = Field(nullable=False)
@@ -45,7 +44,9 @@ class Request(SQLModel, table=True):
     body: bytes = Field(nullable=False)
 
     received_at: datetime = Field(
-        default_factory=lambda: datetime.now(UTC), nullable=False
+        default_factory=lambda: datetime.now(UTC),
+        sa_type=DateTime(timezone=True),
+        nullable=False,
     )
 
     replays: list["Replay"] = Relationship(back_populates="request")
@@ -77,4 +78,6 @@ class Replay(SQLModel, table=True):
     error_category: str = Field(nullable=True)
 
     # Replay attempt time
-    sent_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    sent_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC), sa_type=DateTime(timezone=True)
+    )

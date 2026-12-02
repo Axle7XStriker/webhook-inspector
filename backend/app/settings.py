@@ -20,8 +20,7 @@ class Settings(BaseSettings):
     git_sha: str = "dev"
     app_env: str = "local"
     cleanup_interval_seconds: NonNegativeInt = 0
-    sqlite_file_name: str = "database.db"
-    database_url: str = f"sqlite+aiosqlite:///{sqlite_file_name}"
+    database_url: SecretStr
 
 
 def get_settings() -> Settings:
