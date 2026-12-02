@@ -21,7 +21,7 @@ class Endpoint(SQLModel, table=True):
     )
 
     owner_session_id: uuid.UUID = Field(
-        foreign_key="browser_sessions.id", nullable=False
+        foreign_key="browser_sessions.id", nullable=False, ondelete="CASCADE"
     )
     name: str = Field(nullable=False, max_length=100)
     expires_at: datetime = Field(nullable=False, index=True)
