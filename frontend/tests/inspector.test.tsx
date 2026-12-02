@@ -65,8 +65,21 @@ async function click(label: string) {
   await act(async () => button.click());
 }
 
-async function enterValue(input: HTMLInputElement, value: string) {
-  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+function endpointOption(name: string) {
+  return [...container.querySelectorAll("#endpoint option")].find((option) => option.textContent?.includes(name));
+}
+
+async function selectEndpoint() {
+  const select = container.querySelector<HTMLSelectElement>("#endpoint");
+  if (!select) throw new Error("Expected the endpoint selector");
+  await act(async () => {
+    select.value = endpoint.id;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+async function enterValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const setValue = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")?.set;
   if (!setValue) throw new Error("Unable to set the input value");
   await act(async () => {
     setValue.call(input, value);
@@ -90,8 +103,8 @@ async function openCapturedRequest() {
     .mockResolvedValueOnce(Response.json(detail));
   await submitEndpoint("Demo");
   expect(container.querySelector('[role="status"]')?.textContent).toContain("Created Demo.");
-  await click("Demo");
-  expect(buttonContaining("Demo")?.getAttribute("aria-current")).toBe("true");
+  await selectEndpoint();
+  expect(container.querySelector<HTMLSelectElement>("#endpoint")?.value).toBe(endpoint.id);
   await click(summary.id);
 }
 
@@ -99,10 +112,11 @@ test("creates an endpoint, inspects a captured request, and returns to the list"
   await openCapturedRequest();
   expect(container.textContent).toContain(endpoint.webhook_url);
   expect(container.textContent).toContain("Request " + summary.id);
-  for (const value of [detail.method, detail.headers["x-event"], detail.query_params.source, detail.content_type, detail.body, detail.received_at]) {
+  for (const value of [detail.method, detail.headers["x-event"], detail.query_params.source, detail.content_type, detail.body]) {
     expect(container.querySelector(".payload code")?.textContent).toContain(value);
   }
 
+  expect(container.querySelector(`time[datetime="${detail.received_at}"]`)).not.toBeNull();
   expect(document.activeElement?.textContent).toContain(summary.id);
   await click("Back to requests");
   expect(document.activeElement).toBe(buttonContaining(summary.id));
@@ -120,10 +134,10 @@ test("keeps the refreshed list when an earlier load finishes after creation", as
     .mockResolvedValueOnce(Response.json([endpoint]));
   await act(async () => root.render(<Home />));
   await submitEndpoint(endpoint.name);
-  expect(buttonContaining(endpoint.name)).toBeDefined();
+  expect(endpointOption(endpoint.name)).toBeDefined();
 
   await act(async () => vi.advanceTimersByTimeAsync(1_000));
-  expect(buttonContaining(endpoint.name)).toBeDefined();
+  expect(endpointOption(endpoint.name)).toBeDefined();
 });
 
 test("shows a failed creation and preserves the entered name", async () => {
@@ -132,7 +146,7 @@ test("shows a failed creation and preserves the entered name", async () => {
   await submitEndpoint("Demo");
   expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/could not create/i);
   expect(container.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe("Demo");
-  expect(buttonContaining("Demo")).toBeUndefined();
+  expect(endpointOption("Demo")).toBeUndefined();
 });
 
 test("polls the selected endpoint and displays events captured after selection", async () => {
@@ -145,7 +159,7 @@ test("polls the selected endpoint and displays events captured after selection",
     .mockResolvedValueOnce(Response.json({ requests: [summary] }));
 
   await submitEndpoint("Demo");
-  await click("Demo");
+  await selectEndpoint();
   expect(container.textContent).toMatch(/no requests captured/i);
   await act(async () => vi.advanceTimersByTimeAsync(3_000));
   expect(buttonContaining(summary.id)).toBeDefined();
@@ -153,6 +167,16 @@ test("polls the selected endpoint and displays events captured after selection",
 
 test("replays a captured request and displays the destination outcome", async () => {
   await openCapturedRequest();
+  await click("Edit preview");
+  const editor = container.querySelector<HTMLTextAreaElement>("textarea");
+  if (!editor) throw new Error("Expected a raw request editor");
+  expect(editor.value).toContain("x-event: created");
+  expect(editor.value).toContain(detail.body);
+  expect(document.activeElement).toBe(editor);
+  await enterValue(editor, "Edited headers and body");
+  await click("Done editing preview");
+  expect(container.querySelector(".payload code")?.textContent).toBe("Edited headers and body");
+
   const destination = container.querySelector<HTMLInputElement>('input[type="url"]');
   expect(destination, "Expected a replay destination field").not.toBeNull();
   if (!destination) throw new Error("Expected a replay destination field");
@@ -180,11 +204,11 @@ test("replays a captured request and displays the destination outcome", async ()
 
 test("shows a restored endpoint's name, URL, and status", async () => {
   await renderInspector([endpoint]);
-  const item = buttonContaining(endpoint.name);
-  expect(item?.textContent).toContain(endpoint.webhook_url);
-  expect(item?.textContent).toContain("Active");
+  const item = endpointOption(endpoint.name);
+  expect(item?.textContent).toBe(endpoint.name);
   fetchMock.mockResolvedValueOnce(Response.json({ requests: [summary] }));
-  await click(endpoint.name);
+  await selectEndpoint();
+  expect(container.textContent).toContain(endpoint.webhook_url);
   expect(buttonContaining(summary.id)).toBeDefined();
 });
 
@@ -192,14 +216,18 @@ test("copies a restored endpoint's webhook URL", async () => {
   const writeText = vi.fn<(value: string) => Promise<void>>().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   await renderInspector([endpoint]);
-  await click("Copy URL");
+  fetchMock.mockResolvedValueOnce(Response.json({ requests: [] }));
+  await selectEndpoint();
+  const copy = container.querySelector<HTMLButtonElement>(`button[aria-label="Copy URL for ${endpoint.name}"]`);
+  if (!copy) throw new Error("Expected an accessible copy button");
+  await act(async () => copy.click());
   expect(writeText).toHaveBeenCalledWith(endpoint.webhook_url);
   expect(container.textContent).toContain("Webhook URL copied.");
 });
 
 test("shows inactive endpoints in the owner's list", async () => {
   await renderInspector([{ ...endpoint, is_active: false }]);
-  expect(buttonContaining(endpoint.name)?.textContent).toContain("Inactive");
+  expect(endpointOption(endpoint.name)?.textContent).toContain("Inactive");
 });
 
 test("clears the selected endpoint and capture when it expires, even if refresh fails", async () => {
@@ -208,13 +236,13 @@ test("clears the selected endpoint and capture when it expires, even if refresh 
   fetchMock
     .mockResolvedValueOnce(Response.json({ requests: [summary] }))
     .mockResolvedValueOnce(Response.json(detail));
-  await click(endpoint.name);
+  await selectEndpoint();
   await click(summary.id);
   expect(container.textContent).toContain(detail.body);
 
   fetchMock.mockResolvedValueOnce(Response.json({}, { status: 503 }));
   await act(async () => vi.advanceTimersByTimeAsync(1_000));
-  expect(buttonContaining(endpoint.name)).toBeUndefined();
+  expect(endpointOption(endpoint.name)).toBeUndefined();
   expect(container.textContent).not.toContain(detail.body);
   expect(container.textContent).toContain("Select an endpoint to see its requests.");
 });

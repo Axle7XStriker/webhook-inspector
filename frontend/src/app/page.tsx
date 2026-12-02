@@ -90,9 +90,11 @@ export default function Home() {
     return () => window.clearTimeout(timer);
   }, [endpoints, refreshAfterExpiry]);
 
+  const selectedEndpoint = endpoints.find((endpoint) => endpoint.id === selectedId);
+
   return (
     <div className="workspace">
-      <section className="panel" aria-labelledby="endpoints-heading">
+      <section className="endpoint panel" aria-label="Endpoints">
         <Endpoints
           endpoints={endpoints}
           listState={listState}
@@ -101,9 +103,7 @@ export default function Home() {
           onRefresh={refreshEndpoints}
         />
       </section>
-      <section className="panel" aria-labelledby="requests-heading">
-        <Requests key={selectedId} endpointId={selectedId} />
-      </section>
+      <Requests key={selectedId} endpoint={selectedEndpoint} />
     </div>
   );
 }
