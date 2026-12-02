@@ -64,7 +64,7 @@ async def test_cleanup_removes_expired_data_in_batches(client):
         live_replay_id = replay.id
         await session.commit()
 
-    assert await purge_expired(batch_size=1) == (2, 1)
+    assert await purge_expired(batch_size=1) == (1, 1)
     assert await purge_expired(batch_size=1) == (0, 0)
 
     async with get_session_maker()() as session:

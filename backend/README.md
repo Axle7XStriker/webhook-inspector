@@ -115,10 +115,17 @@ uv run --locked python -m app.cleanup
 ```
 
 Schedule it hourly with the same working directory and `DATABASE_URL` as
-FastAPI. Each run deletes expired endpoints, their captured requests and
-replay records, and expired sessions with no remaining endpoints. The
-command reports the number of endpoints and sessions deleted. It can be
-rerun after an interruption.
+FastAPI. The job deletes expired sessions first. SQLite cascades those
+deletions through endpoints, captures, and replays. Endpoint creation
+extends a session when necessary to preserve each endpoint’s full seven
+days. The job then deletes expired endpoints from sessions that remain.
+
+Each batch limits the directly selected sessions or endpoints. Cascades can
+remove more rows. The command reports deleted sessions and endpoints
+removed by the second sweep. It can be rerun after an interruption.
+
+Use a fresh SQLite database with this schema. Startup table creation
+leaves the foreign key on an existing database as it was.
 
 ### Release smoke test
 
