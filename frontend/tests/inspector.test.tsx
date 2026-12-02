@@ -102,26 +102,24 @@ async function openCapturedRequest() {
     .mockResolvedValueOnce(Response.json({ requests: [summary] }))
     .mockResolvedValueOnce(Response.json(detail));
   await submitEndpoint("Demo");
-  expect(container.querySelector('[role="status"]')?.textContent).toContain("Created Demo.");
+  expect(container.querySelector(".creation-toast[role=status]")?.textContent).toContain("Created Demo.");
   await selectEndpoint();
   expect(container.querySelector<HTMLSelectElement>("#endpoint")?.value).toBe(endpoint.id);
   await click(summary.id);
 }
 
-test("creates an endpoint, inspects a captured request, and returns to the list", async () => {
+test("creates an endpoint and keeps the request list visible during inspection", async () => {
   await openCapturedRequest();
   expect(container.textContent).toContain(endpoint.webhook_url);
   expect(container.textContent).toContain("Request " + summary.id);
   for (const value of [detail.method, detail.headers["x-event"], detail.query_params.source, detail.content_type, detail.body]) {
-    expect(container.querySelector(".payload code")?.textContent).toContain(value);
+    expect(container.querySelector<HTMLTextAreaElement>("textarea.payload")?.value).toContain(value);
   }
 
   expect(container.querySelector(`time[datetime="${detail.received_at}"]`)).not.toBeNull();
   expect(document.activeElement?.textContent).toContain(summary.id);
-  await click("Back to requests");
-  expect(document.activeElement).toBe(buttonContaining(summary.id));
-  expect(buttonContaining(summary.id)).toBeDefined();
-  expect(container.textContent).not.toContain(detail.body);
+  expect(buttonContaining(summary.id)?.getAttribute("aria-pressed")).toBe("true");
+  expect(buttonContaining("Back to requests")).toBeUndefined();
 });
 
 test("keeps the refreshed list when an earlier load finishes after creation", async () => {
@@ -140,13 +138,16 @@ test("keeps the refreshed list when an earlier load finishes after creation", as
   expect(endpointOption(endpoint.name)).toBeDefined();
 });
 
-test("shows a failed creation and preserves the entered name", async () => {
+test("dismisses a failed creation notice and preserves the entered name", async () => {
+  vi.useFakeTimers();
   await renderInspector();
   fetchMock.mockResolvedValueOnce(Response.json({}, { status: 503 }));
   await submitEndpoint("Demo");
   expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/could not create/i);
   expect(container.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe("Demo");
   expect(endpointOption("Demo")).toBeUndefined();
+  await act(async () => vi.advanceTimersByTimeAsync(6_000));
+  expect(container.querySelector('[role="alert"]')).toBeNull();
 });
 
 test("polls the selected endpoint and displays events captured after selection", async () => {
@@ -167,15 +168,19 @@ test("polls the selected endpoint and displays events captured after selection",
 
 test("replays a captured request and displays the destination outcome", async () => {
   await openCapturedRequest();
-  await click("Edit preview");
   const editor = container.querySelector<HTMLTextAreaElement>("textarea");
   if (!editor) throw new Error("Expected a raw request editor");
+  expect(editor.readOnly).toBe(true);
+  await click("Edit preview");
+  expect(container.querySelector("textarea")).toBe(editor);
+  expect(editor.readOnly).toBe(false);
   expect(editor.value).toContain("x-event: created");
   expect(editor.value).toContain(detail.body);
   expect(document.activeElement).toBe(editor);
   await enterValue(editor, "Edited headers and body");
   await click("Done editing preview");
-  expect(container.querySelector(".payload code")?.textContent).toBe("Edited headers and body");
+  expect(editor.readOnly).toBe(true);
+  expect(container.querySelector<HTMLTextAreaElement>("textarea.payload")?.value).toBe("Edited headers and body");
 
   const destination = container.querySelector<HTMLInputElement>('input[type="url"]');
   expect(destination, "Expected a replay destination field").not.toBeNull();
@@ -238,7 +243,7 @@ test("clears the selected endpoint and capture when it expires, even if refresh 
     .mockResolvedValueOnce(Response.json(detail));
   await selectEndpoint();
   await click(summary.id);
-  expect(container.textContent).toContain(detail.body);
+  expect(container.querySelector<HTMLTextAreaElement>("textarea.payload")?.value).toContain(detail.body);
 
   fetchMock.mockResolvedValueOnce(Response.json({}, { status: 503 }));
   await act(async () => vi.advanceTimersByTimeAsync(1_000));
@@ -247,7 +252,7 @@ test("clears the selected endpoint and capture when it expires, even if refresh 
   expect(container.textContent).toContain("Select an endpoint to see its requests.");
 });
 
-test("returns focus to Requests when polling fails and preserves focus on retry", async () => {
+test("keeps the detail visible when polling fails and preserves focus on retry", async () => {
   vi.useFakeTimers();
   await openCapturedRequest();
   fetchMock
@@ -255,9 +260,8 @@ test("returns focus to Requests when polling fails and preserves focus on retry"
     .mockResolvedValueOnce(Response.json({ requests: [summary] }));
 
   await act(async () => vi.advanceTimersByTimeAsync(2_500));
-  await click("Back to requests");
   expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/retrying automatically/i);
-  expect(document.activeElement).toBe(container.querySelector("#requests-heading"));
+  expect(container.querySelector<HTMLTextAreaElement>("textarea.payload")?.value).toContain(detail.body);
 
   const name = container.querySelector<HTMLInputElement>("#endpoint-name");
   if (!name) throw new Error("Expected the endpoint name input");

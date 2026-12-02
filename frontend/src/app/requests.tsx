@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type SubmitEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 
 import {
   getRequest,
@@ -23,18 +23,6 @@ export default function Requests({ endpoint }: { endpoint?: WebhookEndpoint }) {
   const [filter, setFilter] = useState("");
   const [requests, setRequests] = useState<LoadState<RequestSummary[]>>({ kind: "loading" });
   const [requestId, setRequestId] = useState<RequestId | null>(null);
-
-  const returnTarget = useRef<RequestId | null>(null);
-  const requestsHeading = useRef<HTMLHeadingElement>(null);
-  const requestButtonPrefix = useId();
-
-  useLayoutEffect(() => {
-    if (requestId !== null || returnTarget.current === null) return;
-
-    const button = document.getElementById(requestButtonPrefix + returnTarget.current);
-    returnTarget.current = null;
-    (button ?? requestsHeading.current)?.focus();
-  }, [requestId, requestButtonPrefix]);
 
   useEffect(() => {
     if (endpointId === null) return;
@@ -71,7 +59,7 @@ export default function Requests({ endpoint }: { endpoint?: WebhookEndpoint }) {
     <div className="panes">
       <section className="panel request-pane" aria-labelledby="requests-heading">
         <div className="pane-heading row">
-          <h2 id="requests-heading" ref={requestsHeading} tabIndex={-1}>Requests</h2>
+          <h2 id="requests-heading">Requests</h2>
           {requests.kind === "loaded" && <small role="status">{matches.length} {query ? "matching" : "captured"}</small>}
         </div>
         {requests.kind === "loaded" && requests.data.length > 0 && (
@@ -98,7 +86,6 @@ export default function Requests({ endpoint }: { endpoint?: WebhookEndpoint }) {
                   <button
                     className="request-item"
                     type="button"
-                    id={requestButtonPrefix + request.id}
                     aria-pressed={requestId === request.id}
                     onClick={() => setRequestId(request.id)}
                   >
@@ -119,10 +106,6 @@ export default function Requests({ endpoint }: { endpoint?: WebhookEndpoint }) {
           key={requestId}
           requestId={requestId}
           captureUrl={endpoint.webhook_url}
-          onBack={() => {
-            returnTarget.current = requestId;
-            setRequestId(null);
-          }}
         />
       ) : (
         <section className="panel request-pane" aria-labelledby="detail-heading">
@@ -153,10 +136,9 @@ function formatRequest(details: RequestDetails, captureUrl: string) {
   ].join("\n");
 }
 
-function RequestViewer({ requestId, captureUrl, onBack }: {
+function RequestViewer({ requestId, captureUrl }: {
   requestId: RequestId;
   captureUrl: string;
-  onBack: () => void;
 }) {
   const [details, setDetails] = useState<LoadState<RequestDetails>>({ kind: "loading" });
   const [isEditing, setIsEditing] = useState(false);
@@ -194,15 +176,12 @@ function RequestViewer({ requestId, captureUrl, onBack }: {
     <section className="panel request-pane" aria-labelledby="detail-heading">
       <h2 className="pane-heading" id="detail-heading" ref={heading} tabIndex={-1}>Request <code>{requestId}</code></h2>
       <div className="scroll content" role="region" aria-label="Request details" tabIndex={0}>
-        <div className="row request-meta">
-          {details.kind === "loaded" && (
-            <p>
-              <span className="method" data-method={details.data.method}>{details.data.method}</span>
-              <time dateTime={details.data.received_at}>{new Date(details.data.received_at).toLocaleString()}</time>
-            </p>
-          )}
-          <button type="button" onClick={onBack}>Back to requests</button>
-        </div>
+        {details.kind === "loaded" && (
+          <p className="request-meta">
+            <span className="method" data-method={details.data.method}>{details.data.method}</span>
+            <time dateTime={details.data.received_at}>{new Date(details.data.received_at).toLocaleString()}</time>
+          </p>
+        )}
         {details.kind === "loading" && <p role="status">Loading request…</p>}
         {details.kind === "error" && <p className="feedback error" role="alert">Could not load the request.</p>}
         {details.kind === "loaded" && (
@@ -210,24 +189,22 @@ function RequestViewer({ requestId, captureUrl, onBack }: {
             <section className="request-card" aria-labelledby="raw-request-heading">
               <div className="row">
                 <h3 id="raw-request-heading">Raw request{details.data.body_encoding === "base64" && " (base64 body)"}</h3>
-                <button type="button" aria-expanded={isEditing} aria-controls="request-data" onClick={() => setIsEditing((current) => !current)}>
+                <button type="button" aria-pressed={isEditing} aria-controls="request-data" onClick={() => setIsEditing((current) => !current)}>
                   {isEditing ? "Done editing preview" : "Edit preview"}
                 </button>
               </div>
-              <div id="request-data">
-                {isEditing ? (
-                  <textarea
-                    aria-label="Raw request preview"
-                    aria-describedby="edit-hint"
-                    className="payload"
-                    ref={editor}
-                    spellCheck={false}
-                    rows={10}
-                    value={preview}
-                    onChange={(event) => setEditedText(event.target.value)}
-                  />
-                ) : <pre className="payload"><code>{preview}</code></pre>}
-              </div>
+              <textarea
+                id="request-data"
+                aria-label="Raw request preview"
+                aria-describedby="edit-hint"
+                className="payload"
+                ref={editor}
+                readOnly={!isEditing}
+                spellCheck={false}
+                rows={10}
+                value={preview}
+                onChange={(event) => setEditedText(event.target.value)}
+              />
             </section>
             <ReplayForm requestId={requestId} />
           </>

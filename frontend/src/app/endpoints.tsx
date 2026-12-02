@@ -1,7 +1,9 @@
 "use client";
 
-import { useState, type SubmitEvent } from "react";
+import { useEffect, useState, type SubmitEvent } from "react";
 import { createEndpoint, type EndpointId, type WebhookEndpoint } from "@/lib/api";
+
+const CREATE_NOTICE_MS = 6_000;
 
 type CreateState =
   | { kind: "idle" | "submitting" | "error" }
@@ -25,6 +27,12 @@ export default function Endpoints({
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
   const selected = endpoints.find((endpoint) => endpoint.id === selectedId);
   const isCreating = createState.kind === "submitting";
+
+  useEffect(() => {
+    if (createState.kind !== "created" && createState.kind !== "error") return;
+    const timer = window.setTimeout(() => setCreateState({ kind: "idle" }), CREATE_NOTICE_MS);
+    return () => window.clearTimeout(timer);
+  }, [createState]);
 
   async function onCreateEndpoint(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -53,6 +61,16 @@ export default function Endpoints({
 
   return (
     <>
+      <form className="endpoint-create" onSubmit={onCreateEndpoint} aria-busy={isCreating}>
+        <div>
+          <label htmlFor="endpoint-name">Endpoint name</label>
+          <input id="endpoint-name" name="name" type="text" placeholder="e.g. Order events" required value={nameInput} onChange={(event) => setNameInput(event.target.value)} readOnly={isCreating} />
+        </div>
+        <button className="primary" type="submit" aria-disabled={isCreating || !nameInput.trim()}>
+          {isCreating ? "Creating…" : "Create Endpoint"}
+        </button>
+      </form>
+      <hr className="endpoint-divider" />
       <div className="endpoint-controls">
         <div>
           <label htmlFor="endpoint">Endpoint</label>
@@ -87,22 +105,21 @@ export default function Endpoints({
           ) : <p className="url-field muted">Select an endpoint to see its URL.</p>}
         </div>
       </div>
-      <form className="endpoint-create" onSubmit={onCreateEndpoint} aria-busy={isCreating}>
-        <div>
-          <label htmlFor="endpoint-name">Endpoint name</label>
-          <input id="endpoint-name" name="name" type="text" placeholder="e.g. Order events" required value={nameInput} onChange={(event) => setNameInput(event.target.value)} readOnly={isCreating} />
-        </div>
-        <button className="primary" type="submit" aria-disabled={isCreating || !nameInput.trim()}>
-          {isCreating ? "Creating…" : "Create Endpoint"}
-        </button>
-      </form>
       <div role="status">
         {isCreating && <p className="feedback">Creating endpoint…</p>}
-        {createState.kind === "created" && <p className="feedback success">Created {createState.name}.</p>}
         {copyState === "copied" && selected && <p className="feedback success">Webhook URL copied.</p>}
         {copyState === "error" && selected && <p className="feedback error">Could not copy the URL. Select it to copy it manually.</p>}
       </div>
-      {createState.kind === "error" && <p className="feedback error" role="alert">Could not create the endpoint. Try again.</p>}
+      {createState.kind === "created" && (
+        <p className="feedback success creation-toast" role="status" style={{ animationDuration: `${CREATE_NOTICE_MS}ms` }}>
+          Created {createState.name}.
+        </p>
+      )}
+      {createState.kind === "error" && (
+        <p className="feedback error creation-toast" role="alert" style={{ animationDuration: `${CREATE_NOTICE_MS}ms` }}>
+          Could not create the endpoint. Try again.
+        </p>
+      )}
       {listState === "loading" && <p role="status">Loading endpoints…</p>}
       {listState === "error" && (
         <div className="row">
