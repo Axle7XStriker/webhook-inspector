@@ -8,7 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_PYTHON_DOWNLOADS=never \
     PATH="/app/.venv/bin:$PATH" \
     DATABASE_URL=sqlite+aiosqlite:////data/webhook-inspector.db \
-    CLEANUP_INTERVAL_SECONDS=3600
+    CLEANUP_INTERVAL_SECONDS=86400
 
 WORKDIR /app
 RUN useradd --system --user-group --no-create-home --uid 10001 localuser \

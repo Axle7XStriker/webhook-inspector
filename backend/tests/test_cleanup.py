@@ -89,7 +89,7 @@ async def test_lifespan_runs_cleanup_when_enabled(client, monkeypatch):
         row.expires_at = utc_now()
         await session.commit()
 
-    monkeypatch.setenv("CLEANUP_INTERVAL_SECONDS", "3600")
+    monkeypatch.setenv("CLEANUP_INTERVAL_SECONDS", "86400")
     async with app.router.lifespan_context(app):
         async with asyncio.timeout(5):
             while True:
