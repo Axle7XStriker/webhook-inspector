@@ -117,15 +117,20 @@ export default function Requests({ endpoint }: { endpoint?: WebhookEndpoint }) {
 }
 
 function formatRequestPreview(details: RequestDetails) {
-  let body: unknown = details.body;
+  const { body, ...metadata } = details;
+  let bodyJson = JSON.stringify(body);
   if (details.body_encoding !== "base64") {
     try {
-      body = JSON.parse(details.body);
+      JSON.parse(body);
+      // Validate the JSON, then keep its original number tokens and string escapes.
+      bodyJson = body.trim();
     } catch {
       // Keep non-JSON bodies as captured text.
     }
   }
-  return JSON.stringify({ ...details, body }, null, 2);
+
+  const header = JSON.stringify(metadata, null, 2);
+  return `${header.slice(0, -2)},\n  "body": ${bodyJson}\n}`;
 }
 
 function RequestViewer({ requestId }: { requestId: RequestId }) {

@@ -129,6 +129,13 @@ test("displays a captured JSON body as a nested JSON value", async () => {
   expect(JSON.parse(preview?.value ?? "null")).toEqual({ ...capture, body });
 });
 
+test("preserves large numbers in the captured JSON body preview", async () => {
+  const body = '{"id":9007199254740993,"amount":1e400,"zero":-0}';
+  await openCapturedRequest({ ...detail, content_type: "application/json", body });
+  const preview = container.querySelector<HTMLTextAreaElement>("textarea.payload");
+  expect(preview?.value).toContain(body);
+});
+
 test("keeps the refreshed list when an earlier load finishes after creation", async () => {
   vi.useFakeTimers();
   fetchMock
