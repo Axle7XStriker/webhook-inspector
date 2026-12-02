@@ -16,8 +16,10 @@ export default function RootLayout({
       <body>
         <a className="skip-link" href="#inspector">Skip to inspector</a>
         <header className="site-header">
-          <h1>Webhook Inspector</h1>
-          <p>Capture, inspect, and replay webhooks.</p>
+          <h1 className="wrap brand">
+            <span className="mark" aria-hidden="true">&gt;_</span>
+            <span>Webhook Inspector</span>
+          </h1>
         </header>
         <main id="inspector" tabIndex={-1}>{children}</main>
       </body>

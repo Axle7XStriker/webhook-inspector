@@ -35,6 +35,7 @@ export type RequestDetails = RequestSummary & {
   query_params: Record<string, unknown>;
   content_type: string;
   body: string;
+  body_encoding?: "utf-8" | "base64";
 };
 
 export type ReplayOutcome = {
@@ -178,6 +179,9 @@ export async function getRequest(
     query_params: value.query_params,
     content_type: value.content_type,
     body: value.body,
+    ...(value.body_encoding === "base64" || value.body_encoding === "utf-8"
+      ? { body_encoding: value.body_encoding }
+      : {}),
   };
 }
 
