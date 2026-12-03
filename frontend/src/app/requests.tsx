@@ -6,6 +6,8 @@ import {
   getRequest,
   listEndpointRequests,
   replayRequest,
+  parseReplayDraft,
+  BackendApiError,
   type WebhookEndpoint,
   type RequestDetails,
   type RequestId,
@@ -119,14 +121,12 @@ export default function Requests({ endpoint }: { endpoint?: WebhookEndpoint }) {
 function formatRequestPreview(details: RequestDetails) {
   const { body, ...metadata } = details;
   let bodyJson = JSON.stringify(body);
-  if (details.body_encoding !== "base64") {
-    try {
-      JSON.parse(body);
-      // Validate the JSON, then keep its original number tokens and string escapes.
-      bodyJson = body.trim();
-    } catch {
-      // Keep non-JSON bodies as captured text.
-    }
+  try {
+    JSON.parse(body);
+    // Validate the JSON, then keep its original number tokens and string escapes.
+    bodyJson = body.trim();
+  } catch {
+    // Keep non-JSON bodies as captured text.
   }
 
   const header = JSON.stringify(metadata, null, 2);
@@ -182,14 +182,22 @@ function RequestViewer({ requestId }: { requestId: RequestId }) {
           <>
             <section className="request-card" aria-labelledby="raw-request-heading">
               <div className="row">
-                <h3 id="raw-request-heading">Raw request{details.data.body_encoding === "base64" && " (base64 body)"}</h3>
-                <button type="button" aria-pressed={isEditing} aria-controls="request-data" onClick={() => setIsEditing((current) => !current)}>
-                  {isEditing ? "Done editing preview" : "Edit preview"}
-                </button>
+                <h3 id="raw-request-heading">{editedText === null ? "Raw request" : "Replay draft"}</h3>
+                <div className="request-edit-actions">
+                  <button type="button" aria-pressed={isEditing} aria-controls="request-data" onClick={() => setIsEditing(!isEditing)}>
+                    {isEditing ? "Done" : "Edit replay request"}
+                  </button>
+                  {(isEditing || editedText !== null) && (
+                    <button type="button" onClick={() => {
+                      setEditedText(null);
+                      setIsEditing(false);
+                    }}>Discard</button>
+                  )}
+                </div>
               </div>
               <textarea
                 id="request-data"
-                aria-label="Raw request preview"
+                aria-labelledby="raw-request-heading"
                 aria-describedby="edit-hint"
                 className="payload"
                 ref={editor}
@@ -200,7 +208,7 @@ function RequestViewer({ requestId }: { requestId: RequestId }) {
                 onChange={(event) => setEditedText(event.target.value)}
               />
             </section>
-            <ReplayForm requestId={requestId} />
+            <ReplayForm capture={details.data} editedText={editedText} />
           </>
         )}
       </div>
@@ -212,10 +220,10 @@ function RequestViewer({ requestId }: { requestId: RequestId }) {
 type ReplayState =
   | { kind: "idle" }
   | { kind: "submitting" }
-  | { kind: "error" }
+  | { kind: "error"; message: string }
   | { kind: "complete"; outcome: ReplayOutcome };
 
-function ReplayForm({ requestId }: { requestId: RequestId }) {
+function ReplayForm({ capture, editedText }: { capture: RequestDetails; editedText: string | null }) {
   const [state, setState] = useState<ReplayState>({ kind: "idle" });
   const submitting = state.kind === "submitting";
 
@@ -225,12 +233,25 @@ function ReplayForm({ requestId }: { requestId: RequestId }) {
     const value = new FormData(event.currentTarget).get("destination");
     if (typeof value !== "string" || !value.trim()) return;
 
+    let request;
+    try {
+      request = editedText === null ? undefined : parseReplayDraft(editedText, capture);
+    } catch {
+      setState({ kind: "error", message: "Check the replay draft’s JSON and request fields." });
+      return;
+    }
+
     setState({ kind: "submitting" });
     try {
-      const outcome = await replayRequest({ requestId, destinationUrl: value.trim() });
+      const outcome = await replayRequest({ requestId: capture.id, destinationUrl: value.trim(), request });
       setState({ kind: "complete", outcome });
-    } catch {
-      setState({ kind: "error" });
+    } catch (error) {
+      const message = error instanceof BackendApiError && error.status === 422
+        ? "Check the replay draft’s method, headers, and body."
+        : error instanceof BackendApiError && error.status === 413
+          ? "The replay body exceeds 1 MiB."
+          : "Could not submit the replay. Try again.";
+      setState({ kind: "error", message });
     }
   }
 
@@ -239,12 +260,14 @@ function ReplayForm({ requestId }: { requestId: RequestId }) {
       <form className="action-form" onSubmit={submit} aria-busy={submitting}>
         <label id="replay-label" htmlFor="replay-destination">Replay Destination</label>
         <input id="replay-destination" name="destination" type="url" placeholder="https://example.com/webhook" required readOnly={submitting} />
-        <p id="edit-hint" className="muted">Preview edits stay local. Replay sends the captured request.</p>
+        <p id="edit-hint" className="muted">
+          Draft edits apply only to the replay. The captured request stays unchanged.
+        </p>
         <button className="primary" type="submit" aria-disabled={submitting}>
           {submitting ? "Replaying…" : "Replay"}
         </button>
       </form>
-      {state.kind === "error" && <p className="feedback error" role="alert">Could not submit the replay. Try again.</p>}
+      {state.kind === "error" && <p className="feedback error" role="alert">{state.message}</p>}
       <div role="status">
         {submitting && <p className="feedback">Sending replay…</p>}
         {state.kind === "complete" && (

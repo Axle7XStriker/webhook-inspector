@@ -180,21 +180,33 @@ test("polls the selected endpoint and displays events captured after selection",
   expect(buttonContaining(summary.id)).toBeDefined();
 });
 
-test("replays a captured request and displays the destination outcome", async () => {
-  await openCapturedRequest();
+test("sends a replay draft and displays the destination outcome", async () => {
+  const capture = { ...detail, content_type: "application/json", body: '{"original":true}' };
+  await openCapturedRequest(capture);
   const editor = container.querySelector<HTMLTextAreaElement>("textarea");
   if (!editor) throw new Error("Expected a raw request editor");
   expect(editor.readOnly).toBe(true);
-  await click("Edit preview");
+  const rawRequest = editor.value;
+  await click("Edit replay request");
   expect(container.querySelector("textarea")).toBe(editor);
   expect(editor.readOnly).toBe(false);
-  expect(JSON.parse(editor.value)).toEqual(detail);
-  expect(editor.value).toContain(detail.body);
+  expect(editor.value).toBe(rawRequest);
+  expect(JSON.parse(editor.value).body).toEqual({ original: true });
+  expect(buttonContaining("Done")?.parentElement).toBe(buttonContaining("Discard")?.parentElement);
   expect(document.activeElement).toBe(editor);
-  await enterValue(editor, "Edited headers and body");
-  await click("Done editing preview");
+  const draft = {
+    method: "PATCH",
+    headers: { "content-type": "application/json", "x-event": "modified" },
+    query_params: { edited: "yes" },
+    body: '{"id":9007199254740993}',
+  };
+  const { body, ...fields } = draft;
+  const editedRequest = JSON.stringify({ ...capture, ...fields, body: null })
+    .replace('"body":null', '"body":' + body);
+  await enterValue(editor, editedRequest);
+  await click("Done");
   expect(editor.readOnly).toBe(true);
-  expect(container.querySelector<HTMLTextAreaElement>("textarea.payload")?.value).toBe("Edited headers and body");
+  expect(editor.value).toBe(editedRequest);
 
   const destination = container.querySelector<HTMLInputElement>('input[type="url"]');
   expect(destination, "Expected a replay destination field").not.toBeNull();
@@ -214,11 +226,14 @@ test("replays a captured request and displays the destination outcome", async ()
     `/api/requests/${summary.id}/replay`,
     expect.objectContaining({
       method: "POST",
-      body: JSON.stringify({ destination_url: destinationUrl }),
+      body: JSON.stringify({ destination_url: destinationUrl, request: draft }),
     }),
   );
   expect(container.textContent).toMatch(/success/i);
   expect(container.textContent).toContain("202");
+
+  await click("Discard");
+  expect(editor.value).toBe(rawRequest);
 });
 
 test("shows a restored endpoint's name, URL, and status", async () => {

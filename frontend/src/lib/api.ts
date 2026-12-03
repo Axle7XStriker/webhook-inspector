@@ -35,7 +35,6 @@ export type RequestDetails = RequestSummary & {
   query_params: Record<string, unknown>;
   content_type: string;
   body: string;
-  body_encoding?: "utf-8" | "base64";
 };
 
 export type ReplayOutcome = {
@@ -179,21 +178,85 @@ export async function getRequest(
     query_params: value.query_params,
     content_type: value.content_type,
     body: value.body,
-    ...(value.body_encoding === "base64" || value.body_encoding === "utf-8"
-      ? { body_encoding: value.body_encoding }
-      : {}),
   };
 }
 
+type ReplayDraft = {
+  method: string;
+  headers: Record<string, string>;
+  query_params: Record<string, string>;
+  body: string;
+};
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return isRecord(value) && Object.values(value).every((item) => typeof item === "string");
+}
+
+// The document is already validated. Track top-level members to keep the
+// body's source tokens, including numbers that JavaScript cannot round-trip.
+function replayBodySource(text: string): string {
+  let depth = 0;
+  let bodyStart = -1;
+  let body = "";
+  for (const token of text.matchAll(/"(?:[^"\\]|\\.)*"\s*:?|[{}\[\],]/g)) {
+    const [part] = token;
+    if (depth === 1 && part.endsWith(":") && JSON.parse(part.slice(0, -1)) === "body") {
+      bodyStart = token.index + part.length;
+    }
+    if (depth === 1 && bodyStart !== -1 && (part === "," || part === "}")) {
+      body = text.slice(bodyStart, token.index).trim();
+      bodyStart = -1;
+    }
+    if (part === "{" || part === "[") depth++;
+    if (part === "}" || part === "]") depth--;
+  }
+  return body;
+}
+
+export function parseReplayDraft(text: string, capture: RequestDetails): ReplayDraft {
+  const value: unknown = JSON.parse(text);
+  if (
+    !isRecord(value) ||
+    typeof value.method !== "string" ||
+    !isStringRecord(value.headers) ||
+    !isStringRecord(value.query_params) ||
+    !("body" in value) ||
+    (value.content_type !== undefined && typeof value.content_type !== "string")
+  ) {
+    throw new Error("Invalid replay draft");
+  }
+
+  const headers = Object.fromEntries(
+    Object.entries(value.headers).map(([name, content]) => [name.toLowerCase(), content]),
+  );
+  const hadContentTypeHeader = Object.keys(capture.headers).some((name) => name.toLowerCase() === "content-type");
+  if (value.content_type !== undefined && (
+    value.content_type !== capture.content_type || (!hadContentTypeHeader && !("content-type" in headers))
+  )) {
+    headers["content-type"] = value.content_type;
+  }
+
+  const mediaType = headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+  const isJson = mediaType === "application/json" || mediaType?.endsWith("+json");
+  const body = typeof value.body === "string" && !isJson
+    ? value.body
+    : replayBodySource(text);
+  return { method: value.method, headers, query_params: value.query_params, body };
+}
+
 export async function replayRequest(
-  { requestId, destinationUrl }: { requestId: RequestId; destinationUrl: string },
+  { requestId, destinationUrl, request }: {
+    requestId: RequestId;
+    destinationUrl: string;
+    request?: ReplayDraft;
+  },
 ): Promise<ReplayOutcome> {
   const value = await requestJson(
     `/api/requests/${encodeURIComponent(requestId)}/replay`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ destination_url: destinationUrl }),
+      body: JSON.stringify({ destination_url: destinationUrl, request }),
     },
   );
   if (
