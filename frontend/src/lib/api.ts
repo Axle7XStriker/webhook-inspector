@@ -192,6 +192,15 @@ function isStringRecord(value: unknown): value is Record<string, string> {
   return isRecord(value) && Object.values(value).every((item) => typeof item === "string");
 }
 
+export function formatCapturedBody(body: string): string {
+  try {
+    JSON.parse(body);
+    return body.trim();
+  } catch {
+    return JSON.stringify(body);
+  }
+}
+
 // The document is already validated. Track top-level members to keep the
 // body's source tokens, including numbers that JavaScript cannot round-trip.
 function replayBodySource(text: string): string {
@@ -238,9 +247,15 @@ export function parseReplayDraft(text: string, capture: RequestDetails): ReplayD
 
   const mediaType = headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
   const isJson = mediaType === "application/json" || mediaType?.endsWith("+json");
-  const body = typeof value.body === "string" && !isJson
-    ? value.body
-    : replayBodySource(text);
+  const bodySource = replayBodySource(text);
+  // Textareas normalize line endings. Restore the captured bytes if the body
+  // still matches what the editor showed.
+  const capturedSource = formatCapturedBody(capture.body).replace(/\r\n?/g, "\n");
+  const body = bodySource === capturedSource
+    ? capture.body
+    : typeof value.body === "string" && !isJson
+      ? value.body
+      : bodySource;
   return { method: value.method, headers, query_params: value.query_params, body };
 }
 

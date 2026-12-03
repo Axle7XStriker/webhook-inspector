@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
 
 import {
+  formatCapturedBody,
   getRequest,
   listEndpointRequests,
   replayRequest,
@@ -120,17 +121,8 @@ export default function Requests({ endpoint }: { endpoint?: WebhookEndpoint }) {
 
 function formatRequestPreview(details: RequestDetails) {
   const { body, ...metadata } = details;
-  let bodyJson = JSON.stringify(body);
-  try {
-    JSON.parse(body);
-    // Validate the JSON, then keep its original number tokens and string escapes.
-    bodyJson = body.trim();
-  } catch {
-    // Keep non-JSON bodies as captured text.
-  }
-
   const header = JSON.stringify(metadata, null, 2);
-  return `${header.slice(0, -2)},\n  "body": ${bodyJson}\n}`;
+  return `${header.slice(0, -2)},\n  "body": ${formatCapturedBody(body)}\n}`;
 }
 
 function RequestViewer({ requestId }: { requestId: RequestId }) {

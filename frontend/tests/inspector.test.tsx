@@ -236,6 +236,31 @@ test("sends a replay draft and displays the destination outcome", async () => {
   expect(editor.value).toBe(rawRequest);
 });
 
+test("replays the exact captured body after a method-only edit", async () => {
+  const body = '\r\n  {\r\n    "original": true\r\n  }\r\n';
+  await openCapturedRequest({ ...detail, content_type: "application/json", body });
+  const editor = container.querySelector<HTMLTextAreaElement>("textarea.payload");
+  const destination = container.querySelector<HTMLInputElement>('input[type="url"]');
+  if (!editor || !destination) throw new Error("Expected the replay form");
+
+  await click("Edit replay request");
+  await enterValue(editor, editor.value.replace('"method": "POST"', '"method": "PUT"'));
+  await click("Done");
+  await enterValue(destination, "https://receiver.example.test/events");
+  fetchMock.mockResolvedValueOnce(Response.json({
+    id: "00000000-0000-4000-8000-000000000003",
+    original_request_id: summary.id,
+    status: "success",
+    response_status: 202,
+    duration_ms: 34,
+  }));
+  await click("Replay");
+
+  const payload = JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body));
+  expect(payload.request.method).toBe("PUT");
+  expect(payload.request.body).toBe(body);
+});
+
 test("shows a restored endpoint's name, URL, and status", async () => {
   await renderInspector([endpoint]);
   const item = endpointOption(endpoint.name);
