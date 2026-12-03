@@ -386,6 +386,11 @@ textarea {
   border-radius: 7px 7px 0 0;
 }
 
+.request-edit-actions {
+  display: flex;
+  gap: 8px;
+}
+
 .request-card button {
   font-size: 13px;
 }

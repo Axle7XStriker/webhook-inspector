@@ -419,6 +419,43 @@ async def test_replay_returns_a_persisted_outcome(
         assert stored.duration_ms == result["duration_ms"]
 
 
+async def test_replay_sends_edited_request_and_preserves_capture(
+    client, captured_request, monkeypatch
+):
+    _, request_id = captured_request
+    path = f"/api/requests/{request_id}"
+    before = (await client.get(path)).json()
+    sent = []
+
+    async def receive(transport, request):
+        sent.append(request)
+        return httpx.Response(202)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", receive)
+    response = await client.post(
+        f"{path}/replay",
+        json={
+            "destination_url": "https://93.184.216.34/events?destination=1",
+            "request": {
+                "method": "PATCH",
+                "headers": {"content-type": "text/plain", "x-event": "updated"},
+                "query_params": {"edited": "yes"},
+                "body": "edited ☃",
+            },
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert len(sent) == 1
+    request = sent[0]
+    assert request.method == "PATCH"
+    assert dict(request.url.params) == {"destination": "1", "edited": "yes"}
+    assert request.headers["content-type"] == "text/plain"
+    assert request.headers["x-event"] == "updated"
+    assert await request.aread() == "edited ☃".encode()
+    assert (await client.get(path)).json() == before
+
+
 async def test_session_cookie_isolates_inspection_and_replay(
     client, captured_request, blocked_egress
 ):
