@@ -139,6 +139,12 @@ async def test_create_endpoints_returns_distinct_active_endpoints(client):
         datetime.fromisoformat(endpoint["created_at"])
 
 
+async def test_endpoint_name_rejects_nul(client):
+    response = await client.post(ENDPOINTS, json={"name": "Order\x00events"})
+    assert response.status_code == 422, response.text
+    assert "set-cookie" not in response.headers
+
+
 async def test_endpoint_persists_hash_and_ciphertext_of_the_token(client):
     endpoint = await create_endpoint(client)
     token = webhook_path(endpoint).rsplit("/", 1)[-1]
