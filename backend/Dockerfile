@@ -16,7 +16,5 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-install-project --no-dev --no-cache
 
 COPY app/ app/
-COPY docker-entrypoint.sh /usr/local/bin/webhook-inspector-start
 USER localuser
-ENTRYPOINT ["/bin/sh", "/usr/local/bin/webhook-inspector-start"]
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--workers", "1", "--no-access-log"]
+CMD ["/bin/sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-8000}\" --workers 1 --no-access-log"]

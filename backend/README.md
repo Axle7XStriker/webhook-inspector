@@ -91,8 +91,8 @@ Expected response:
 
 Create an empty Neon database and store its direct connection string as
 `DATABASE_URL` in the backend host’s secrets. Run one FastAPI worker for the
-first startup. FastAPI creates the schema before serving requests. On
-Railway, the container uses `PORT` and needs no persistent volume.
+first startup. FastAPI creates the schema before serving requests. The
+Dockerfile starts Uvicorn on `PORT`, which defaults to `8000`.
 
 - Use HTTPS for both public origins. Set `DASHBOARD_ORIGIN` to the exact HTTPS
   dashboard origin and point `WEBHOOK_PUBLIC_ORIGIN` at the HTTPS webhook
