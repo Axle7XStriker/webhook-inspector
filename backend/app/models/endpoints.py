@@ -4,7 +4,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Index
+from sqlalchemy import DateTime, Index
 from sqlmodel import Field, Relationship, SQLModel
 
 if TYPE_CHECKING:
@@ -24,14 +24,18 @@ class Endpoint(SQLModel, table=True):
         foreign_key="browser_sessions.id", nullable=False, ondelete="CASCADE"
     )
     name: str = Field(nullable=False, max_length=100)
-    expires_at: datetime = Field(nullable=False, index=True)
+    expires_at: datetime = Field(
+        sa_type=DateTime(timezone=True), nullable=False, index=True
+    )
     token_ciphertext: str = Field(nullable=False)
 
     # Hash of the endpoint token used to resolve incoming requests
     token_hash: str = Field(nullable=False, unique=True)
 
     created_at: datetime = Field(
-        default_factory=lambda: datetime.now(UTC), nullable=False
+        default_factory=lambda: datetime.now(UTC),
+        sa_type=DateTime(timezone=True),
+        nullable=False,
     )
 
     # Whether the endpoint accepts requests

@@ -1,6 +1,7 @@
 """Tests to verify the backend routes contract."""
 
 import hashlib
+import os
 import socket
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
@@ -8,6 +9,8 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from psycopg import AsyncConnection, sql
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -24,31 +27,47 @@ BODY = b'{"event":  "created"}\n'
 
 
 @pytest.fixture
-async def client(tmp_path, monkeypatch):
+async def client(monkeypatch):
+    test_url = os.environ.get("TEST_DATABASE_URL")
+    if not test_url:
+        pytest.fail("Set TEST_DATABASE_URL to a disposable PostgreSQL database.")
+
+    schema = f"test_{uuid4().hex}"
+    url = make_url(test_url)
+    options = f"{url.query.get('options', '')} -csearch_path={schema}".strip()
+    monkeypatch.setenv(
+        "DATABASE_URL",
+        url.update_query_dict({"options": options}).render_as_string(
+            hide_password=False
+        ),
+    )
+    monkeypatch.setenv("CLEANUP_INTERVAL_SECONDS", "0")
     monkeypatch.setenv("DASHBOARD_ORIGIN", "https://testserver")
     monkeypatch.setenv(
         "WEBHOOK_TOKEN_KEYS", '{"v1":"dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHQ="}'
     )
-    monkeypatch.setenv(
-        "DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'contract.db'}"
-    )
-    get_session_maker.cache_clear()
-    get_engine.cache_clear()
-    engine = get_engine()
-    try:
-        async with app.router.lifespan_context(app):
-            transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
-            async with httpx.AsyncClient(
-                transport=transport,
-                base_url="https://testserver",
-                headers={"Origin": "https://testserver"},
-                follow_redirects=False,
-            ) as client:
-                yield client
-    finally:
-        await engine.dispose()
+    schema_identifier = sql.Identifier(schema)
+    async with await AsyncConnection.connect(test_url, autocommit=True) as admin:
+        await admin.execute(sql.SQL("CREATE SCHEMA {}").format(schema_identifier))
         get_session_maker.cache_clear()
         get_engine.cache_clear()
+        try:
+            async with app.router.lifespan_context(app):
+                transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+                async with httpx.AsyncClient(
+                    transport=transport,
+                    base_url="https://testserver",
+                    headers={"Origin": "https://testserver"},
+                    follow_redirects=False,
+                ) as client:
+                    yield client
+        finally:
+            await get_engine().dispose()
+            get_session_maker.cache_clear()
+            get_engine.cache_clear()
+            await admin.execute(
+                sql.SQL("DROP SCHEMA {} CASCADE").format(schema_identifier)
+            )
 
 
 async def create_endpoint(client):
@@ -118,6 +137,12 @@ async def test_create_endpoints_returns_distinct_active_endpoints(client):
         assert webhook_path(endpoint).rsplit("/", 1)[-1]
         assert endpoint["is_active"] is True
         datetime.fromisoformat(endpoint["created_at"])
+
+
+async def test_endpoint_name_rejects_nul(client):
+    response = await client.post(ENDPOINTS, json={"name": "Order\x00events"})
+    assert response.status_code == 422, response.text
+    assert "set-cookie" not in response.headers
 
 
 async def test_endpoint_persists_hash_and_ciphertext_of_the_token(client):
@@ -236,7 +261,7 @@ async def test_invalid_payload_is_rejected_without_persistence(
 
 async def test_acknowledged_capture_can_be_inspected(client):
     endpoint = await create_endpoint(client)
-    params = {"source": "contract"}
+    params = {"source": "contract", "escaped": "left\x00right"}
     response = await client.post(
         webhook_path(endpoint),
         params=params,

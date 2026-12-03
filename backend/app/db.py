@@ -5,7 +5,8 @@ from functools import lru_cache
 from typing import Annotated
 
 from fastapi import Depends
-from sqlalchemy import event
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -19,25 +20,20 @@ from app.settings import get_settings
 
 @lru_cache(maxsize=1)
 def get_engine() -> AsyncEngine:
-    settings = get_settings()
-    engine = create_async_engine(
-        settings.database_url,
+    try:
+        url = make_url(get_settings().database_url.get_secret_value())
+    except ArgumentError:
+        raise ValueError("DATABASE_URL must be a PostgreSQL connection URL") from None
+    if url.drivername not in {"postgresql", "postgresql+psycopg"}:
+        raise ValueError("DATABASE_URL must be a PostgreSQL connection URL")
+
+    return create_async_engine(
+        url.set(drivername="postgresql+psycopg"),
         pool_size=5,
         max_overflow=5,
         pool_pre_ping=True,
         hide_parameters=True,
     )
-    if engine.dialect.name == "sqlite":
-        event.listen(engine.sync_engine, "connect", enable_foreign_keys)
-    return engine
-
-
-def enable_foreign_keys(connection, _connection_record):
-    cursor = connection.cursor()
-    try:
-        cursor.execute("PRAGMA foreign_keys = ON")
-    finally:
-        cursor.close()
 
 
 @lru_cache(maxsize=1)

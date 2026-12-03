@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, StringConstraints, field_validator
 from sqlmodel import select
 
 from app.db import SessionDep
@@ -37,6 +37,13 @@ class EndpointInput(BaseModel):
     name: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
     ]
+
+    @field_validator("name")
+    @classmethod
+    def reject_nul(cls, name: str) -> str:
+        if "\x00" in name:
+            raise ValueError("Endpoint name cannot contain NUL characters")
+        return name
 
 
 class EndpointSummary(BaseModel):

@@ -1,4 +1,4 @@
-"""Purge expired webhook data from the SQLite database."""
+"""Purge expired webhook data from the PostgreSQL database."""
 
 import asyncio
 

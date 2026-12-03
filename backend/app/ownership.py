@@ -20,8 +20,7 @@ def utc_now() -> datetime:
 
 
 def utc_time(value: datetime) -> datetime:
-    # SQLite can return timestamps without a timezone.
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    return value.astimezone(UTC)
 
 
 def credential_digest(credential: str) -> str:
