@@ -1,6 +1,6 @@
 # Webhook Inspector (frontend)
 
-The Next.js dashboard creates named endpoints, polls captures for the selected endpoint, and displays request details. You can filter captures by method or request ID and edit a replay draft before sending it.
+The Next.js dashboard creates named endpoints, polls for new captures on the selected endpoint, and displays request details. You can filter captures by method or request ID and edit a replay draft before sending it.
 
 ## Run locally
 

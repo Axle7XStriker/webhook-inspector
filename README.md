@@ -23,7 +23,7 @@ Use Python 3.12 with `uv`, Node.js 22 with npm, and a PostgreSQL database that t
    npm run dev
    ```
 
-4. Open [the local dashboard](http://127.0.0.1:3000), create an endpoint, and paste its URL into the command below.
+4. Open [the local dashboard](http://127.0.0.1:3000), create an endpoint, select it from the Endpoint dropdown, and paste its capture URL into the command below.
 
    ```sh
    curl --fail-with-body 'http://127.0.0.1:8000/webhook/<token>' \

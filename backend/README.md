@@ -29,7 +29,7 @@ Check liveness with `curl --fail-with-body http://127.0.0.1:8000/health`. Browse
 | `WEBHOOK_TOKEN_KEY_ID` | `v1` | Key ID used for new endpoints. |
 | `WEBHOOK_PUBLIC_ORIGIN` | `http://127.0.0.1:8000` | Origin in generated webhook URLs. |
 | `DASHBOARD_ORIGIN` | `http://127.0.0.1:3000` | Exact browser origin required for endpoint creation and replay. |
-| `CLEANUP_INTERVAL_SECONDS` | `86400` | Interval for cleanup. Zero disables the task. |
+| `CLEANUP_INTERVAL_SECONDS` | `0` locally, `86400` in Docker | Seconds between sweeps. Set to zero to disable periodic cleanup. |
 | `GIT_SHA` | `dev` | Build label returned by `GET /health`. |
 | `APP_ENV` | `local` | Environment label returned by `GET /health`. |
 
@@ -59,7 +59,7 @@ The Docker image runs one Uvicorn worker and disables access logs. When periodic
 uv run --locked python -m app.cleanup
 ```
 
-The command can run again after an interruption. Its endpoint count covers the second sweep. Session deletions can also remove endpoints and their dependent rows.
+The command can run again after an interruption. The endpoint count includes only endpoints deleted directly. Deleting an expired session also deletes its endpoints through a foreign-key cascade.
 
 Store token keys in the backend host's environment. For rotation, add the new key to the map and set `WEBHOOK_TOKEN_KEY_ID` to its ID. Keep the previous key until endpoints encrypted with it expire. Keep the webhook origin stable while issued URLs are in use and keep token-bearing paths and cookie headers out of ingress logs.
 
