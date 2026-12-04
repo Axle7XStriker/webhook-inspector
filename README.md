@@ -46,7 +46,6 @@ flowchart LR
     API -->|HTTP or HTTPS replay| Target["Public test receiver"]
 ```
 
-- [Design document and request-flow diagrams](docs/design-doc.md)
 - [FastAPI configuration, API reference, and tests](backend/README.md)
 - [Next.js configuration and tests](frontend/README.md)
 - [License](LICENSE)
