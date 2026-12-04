@@ -1,159 +1,73 @@
-# Webhook Inspector
+# Webhook Inspector backend
 
-A FASTAPI backend that serves APIs, receive webhooks, persist records, execute replays.
+FastAPI manages browser sessions, creates webhook endpoints, captures JSON requests, and sends replays. PostgreSQL stores sessions, endpoints, captures, and replay outcomes.
 
-## Project structure
+## Run locally
 
-```
-backend/
-├── .env.example            # env-var doc; copy to .env for local dev
-├── .python-version         # 3.12 — uv reads this
-├── Makefile                # install / lint / format / test / dev
-├── README.md
-├── pyproject.toml          # Python version and dependencies
-├── uv.lock                 # locked dependency versions for uv
-├── app/
-│   ├── __init__.py
-│   └── main.py             # FastAPI app and example `GET /` route
-└── tests/
-    ├── __init__.py
-    └── test_smoke.py       # smoke test: app import works
-```
-
-## Prerequisites
-
-- Python 3.11 or later
-- [uv](https://docs.astral.sh/uv/) (used below), or pip in a virtualenv
-
-## Environment variables
-
-Copy `.env.example` to `.env` for local configuration. Set `DATABASE_URL`
-to a PostgreSQL connection string. For Neon, use the direct connection string
-from the Connect dialog and keep its TLS parameters. The role must be able to
-create tables in the database.
-
-Set `WEBHOOK_TOKEN_KEYS` to a JSON object that maps each key ID to a
-base64url-encoded 32-byte key.
-`WEBHOOK_TOKEN_KEY_ID` selects the key for new endpoints and defaults to `v1`.
-Generate a local value and save it as `WEBHOOK_TOKEN_KEYS` in `.env` so it survives restarts.
+Use Python 3.12, as pinned in [`.python-version`](.python-version), and install `uv`. Run these commands from `backend/`.
 
 ```sh
-python3 -c 'import base64, json, secrets; print(json.dumps({"v1": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()}))'
+uv sync --locked
+cp .env.example .env
+uv run python -c 'import base64, json, secrets; print(json.dumps({"v1": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()}))'
 ```
 
-`WEBHOOK_PUBLIC_ORIGIN` defaults to `http://127.0.0.1:8000`. Set
-`DASHBOARD_ORIGIN` to the origin you open in the browser.
-
-## Webhook capture
-
-Send a POST to the URL returned by endpoint creation. The URL uses
-`/webhook/{token}` and accepts UTF-8 JSON bodies up to 1 MiB. Set
-`Content-Type: application/json`. The route returns HTTP 400 for malformed
-JSON, HTTP 415 for a missing or unsupported content type, and HTTP 413 for a
-body over 1 MiB. The inspection API returns the captured body as UTF-8 text.
-
-## Setup and usage
-
-- With uv, from the directory that contains `pyproject.toml`:
+Set `DATABASE_URL` in `.env` and replace the sample `WEBHOOK_TOKEN_KEYS` value with the generated JSON. Keep the same key across restarts so the dashboard can recover existing webhook URLs. PostgreSQL must be reachable at startup, and the role must be able to create tables. Keep TLS options supplied by your database provider.
 
 ```sh
-uv sync
 uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-- With pip instead of uv:
+Check liveness with `curl --fail-with-body http://127.0.0.1:8000/health`. Browse the [interactive API reference](http://127.0.0.1:8000/docs) while the backend runs.
 
-```sh
-python3 -m venv .venv
-source .venv/bin/activate
-pip install .
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
+## Configuration
 
-The server listens on `http://127.0.0.1:8000`. Interactive API docs are available at `http://127.0.0.1:8000/docs`.
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | Required | PostgreSQL connection URL. |
+| `WEBHOOK_TOKEN_KEYS` | Empty map | JSON object mapping key IDs to base64url-encoded 32-byte keys. Endpoint creation requires the active key. |
+| `WEBHOOK_TOKEN_KEY_ID` | `v1` | Key ID used for new endpoints. |
+| `WEBHOOK_PUBLIC_ORIGIN` | `http://127.0.0.1:8000` | Origin in generated webhook URLs. |
+| `DASHBOARD_ORIGIN` | `http://127.0.0.1:3000` | Exact browser origin required for endpoint creation and replay. |
+| `CLEANUP_INTERVAL_SECONDS` | `0` locally, `86400` in Docker | Seconds between sweeps. Set to zero to disable periodic cleanup. |
+| `GIT_SHA` | `dev` | Build label returned by `GET /health`. |
+| `APP_ENV` | `local` | Environment label returned by `GET /health`. |
 
-## Verify
+The example environment file sets placeholders for `GIT_SHA` and `APP_ENV`. Change or remove them to use meaningful health labels.
 
-With the server running:
+## API routes
 
-```sh
-curl -s http://127.0.0.1:8000/health
-```
+| Method and FastAPI path | Behavior |
+| --- | --- |
+| `GET /health` | Return liveness and build metadata. |
+| `POST /api/endpoints/` | Create an endpoint from `{"name":"Example"}`. Return HTTP 201 with the webhook URL and expiry. Set the session cookie when creating or extending a session. |
+| `GET /api/endpoints/` | List endpoints owned by the current browser session. Return an empty array without a valid session. |
+| `POST /webhook/{token}` | Accept UTF-8 JSON up to 1 MiB. Return HTTP 200 with `{"status":"received"}` after committing the capture. |
+| `GET /api/endpoints/{id}/requests` | List capture IDs, methods, and timestamps for an owned endpoint. |
+| `GET /api/requests/{id}` | Return the owned capture, including its body as UTF-8 text. |
+| `POST /api/requests/{id}/replay` | Send the stored request or an edited draft to a public HTTP or HTTPS destination and return the saved outcome. |
 
-Expected response:
+Next.js maps the browser's `/api/endpoints` path to FastAPI's trailing-slash route. Capture returns HTTP 404 for unknown, inactive, or expired endpoints, 413 for an oversized body, 415 for an unsupported or missing content type, and 400 for malformed JSON.
 
-```json
-{"status":"ok","version":"dev","env":"local"}
-```
+## Retention and deployment
 
-## First deployment
+Endpoints expire after seven days. Browser sessions last 30 days and can be extended during endpoint creation to cover the new endpoint's full lifetime. Cleanup deletes expired sessions first, then expired endpoints on remaining sessions. Foreign-key cascades remove dependent captures and replay outcomes.
 
-Create an empty Neon database and store its direct connection string as
-`DATABASE_URL` in the backend host’s secrets. Run one FastAPI worker for the
-first startup. FastAPI creates the schema before serving requests. The
-Dockerfile starts Uvicorn on `PORT`, which defaults to `8000`.
-
-- Use HTTPS for both public origins. Set `DASHBOARD_ORIGIN` to the exact HTTPS
-  dashboard origin and point `WEBHOOK_PUBLIC_ORIGIN` at the HTTPS webhook
-  hostname. Keep the webhook origin stable while issued endpoints are live.
-- Route public traffic on the webhook hostname to `POST /webhook/{token}`
-  only. Let Next.js reach FastAPI privately for dashboard APIs. Bypass
-  shared caching for those API routes. [Frontend deployment setup](../frontend/README.md#deployment)
-- Set per-client rate limits at ingress for endpoint creation, webhook
-  intake, and replay. Verify that exceeding each limit returns `429`.
-- Store `WEBHOOK_TOKEN_KEYS` in the host’s secret configuration. To rotate
-  keys, add the new key to the map and set `WEBHOOK_TOKEN_KEY_ID` to its ID.
-  Keep the previous entry until all endpoints encrypted with it expire.
-- Redact cookie headers and webhook tokens from ingress logs. Configure
-  Uvicorn with `--no-access-log` where request paths would otherwise be
-  logged.
-
-### Expired data cleanup
-
-Run this command from `backend/` on the FastAPI host after the first startup
-has created the schema.
+The Docker image runs one Uvicorn worker and disables access logs. When periodic cleanup is enabled, the worker runs a sweep after startup and waits the configured interval between sweeps. You can also run a sweep against an initialized database from `backend/`.
 
 ```sh
 uv run --locked python -m app.cleanup
 ```
 
-Schedule it hourly with the same working directory and `DATABASE_URL` as
-FastAPI. The job deletes expired sessions first. PostgreSQL cascades those
-deletions through endpoints, captures, and replays. Endpoint creation
-extends a session when necessary to preserve each endpoint’s full seven
-days. The job then deletes expired endpoints from sessions that remain.
+The command can run again after an interruption. The endpoint count includes only endpoints deleted directly. Deleting an expired session also deletes its endpoints through a foreign-key cascade.
 
-Each batch limits the directly selected sessions or endpoints. Cascades can
-remove more rows. The command reports deleted sessions and endpoints
-removed by the second sweep. It can be rerun after an interruption.
+Store token keys in the backend host's environment. For rotation, add the new key to the map and set `WEBHOOK_TOKEN_KEY_ID` to its ID. Keep the previous key until endpoints encrypted with it expire. Keep the webhook origin stable while issued URLs are in use and keep token-bearing paths and cookie headers out of ingress logs.
 
-### Release smoke test
+## Run tests
 
-1. Open the dashboard in a fresh browser profile. Create an endpoint,
-   reload, and check its name, URL, and status. Restart FastAPI and verify
-   that the endpoint survives.
-2. Open the dashboard in a second profile and verify that its list is
-   empty. Send sample JSON to the endpoint URL from an external client.
-   Check that the capture appears in the first profile.
-3. In a disposable staging database, set the test endpoint’s expiry in
-   the past. Confirm that webhook intake returns `404` before cleanup.
-   Run cleanup twice. Confirm that the expired endpoint, its captures, and
-   replay records are gone, that live rows survive, and that the second run
-   reports zero deletions.
+Set `TEST_DATABASE_URL` to a direct `postgresql://` URL for a disposable database. The test role needs permission to create schemas. The integration tests use temporary schemas and drop them at teardown.
 
-## Run backend tests
-
-Set `TEST_DATABASE_URL` to a standard `postgresql://` URL for a disposable
-PostgreSQL database, then run `make test` from `backend/`. Use a direct
-connection. The test role needs permission to create schemas. The route and
-cleanup tests each create a temporary schema and drop it at teardown.
-
-## Deps overview
-
-**Runtime**
-- `fastapi`, `uvicorn[standard]` — web framework + ASGI server
-- `pydantic-settings` — load settings from `.env`
-
-**Dev**
-- `pytest`, `pytest-asyncio`, `httpx` — tests + async fixtures + TestClient
-- `ruff` — lint + format (replaces black/isort/flake8/pyupgrade)
+```sh
+make test
+make lint
+```
