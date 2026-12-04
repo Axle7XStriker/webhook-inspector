@@ -1,93 +1,44 @@
-# Webhook Inspector
+# Webhook Inspector (frontend)
 
-A NextJs application to create endpoints, list and inspect requests, initiate replays.
+The Next.js dashboard creates named endpoints, polls captures for the selected endpoint, and displays request details. You can filter captures by method or request ID and edit a replay draft before sending it.
 
-## Project structure
+## Run locally
 
-```
-nextjs/
-├── .env.example            # env-var doc; copy to .env.local for local dev
-├── .gitignore
-├── README.md
-├── eslint.config.mjs       # ESLint 9 flat config (eslint-config-next)
-├── next.config.ts
-├── package-lock.json       # locked npm dependency versions
-├── package.json
-├── postcss.config.mjs      # Tailwind CSS v4 via @tailwindcss/postcss
-├── tsconfig.json
-├── vitest.config.ts
-├── public/
-│   └── favicon.ico
-├── tests/
-│   └── smoke.test.ts       # smoke test: health route returns ok
-└── src/
-    └── app/
-        ├── globals.css
-        ├── layout.tsx
-        ├── page.tsx        # example home page
-        └── api/
-            └── health/
-                └── route.ts  # example GET /api/health
-```
-
-## What it includes
-
-- Next.js App Router with TypeScript
-- Tailwind CSS for styling
-- ESLint with `eslint-config-next`
-- A lockfile so installs are reproducible
-- One example page, one JSON health route, and a Vitest smoke test
-
-## Intentionally excluded
-
-User accounts and sign-in are outside the dashboard. FastAPI owns browser
-sessions and stores endpoint data.
-
-## Prerequisites
-
-- Node.js 20.9 or later (Next.js 16 requirement)
-- npm 10 or later (used below)
-
-## Environment variables
-
-None are required to start the app. Copy `.env.example` to `.env.local` and
-replace the placeholders when you add configuration. `.env.local` is
-gitignored.
-
-## Setup and usage
-
-From the directory that contains `package.json`:
+Use Node.js 22, as pinned in [`.nvmrc`](.nvmrc). Start the [FastAPI backend](../backend/README.md#run-locally) and run these commands from `frontend/`.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-The development server listens on `http://127.0.0.1:3000`.
+Open [the dashboard](http://127.0.0.1:3000). Use the exact origin configured as `DASHBOARD_ORIGIN` in FastAPI. The default uses `127.0.0.1`.
 
-## Deployment
+## Configuration
 
-Serve Next.js on the public HTTPS dashboard origin and set `BACKEND_ORIGIN`
-to FastAPI’s internal origin at build and runtime. The dashboard uses the
-existing same-origin `/api` rewrites. Forward request cookies and response
-`Set-Cookie` headers, and bypass shared caching for browser API routes.
-Set FastAPI’s `DASHBOARD_ORIGIN` to the public dashboard origin. [Backend deployment setup](../backend/README.md#first-deployment)
+For overrides, copy [`.env.example`](.env.example) to `.env.local` and set the values you need.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `BACKEND_ORIGIN` | `http://127.0.0.1:8000` | FastAPI origin for Next.js rewrites. |
+| `GIT_SHA` | `dev` | Build label in `GET /api/health`. |
+| `APP_ENV` | `local` | Environment label in `GET /api/health`. |
+
+The browser calls relative `/api` URLs. Next.js rewrites the endpoint, request detail, and replay routes to FastAPI. The browser stores the session cookie on the dashboard origin. Webhook senders post directly to FastAPI.
+
+## Source layout
+
+| Path | Responsibility |
+| --- | --- |
+| [`src/app/page.tsx`](src/app/page.tsx) | Dashboard and endpoint selection. |
+| [`src/app/endpoints.tsx`](src/app/endpoints.tsx) | Endpoint creation and saved endpoint list. |
+| [`src/app/requests.tsx`](src/app/requests.tsx) | Capture polling, inspection, and the replay form. |
+| [`src/lib/api.ts`](src/lib/api.ts) | Dashboard API client and replay draft parsing. |
 
 ## Verify
 
-With the development server running:
+With Next.js running, `curl --fail-with-body http://127.0.0.1:3000/api/health` checks the Next.js health route. To check the backend connection and browser session, create an endpoint in the dashboard, reload the page, and confirm the endpoint still appears.
 
-```sh
-curl -s http://127.0.0.1:3000/api/health
-```
-
-Expected response:
-
-```json
-{"status":"ok","version":"dev","env":"local"}
-```
-
-From the same directory, without a running server:
+Run the frontend checks from `frontend/`.
 
 ```sh
 npm test
@@ -95,14 +46,3 @@ npm run lint
 npm run typecheck
 npm run build
 ```
-
-## Deps overview
-
-**Runtime**
-- `next`, `react`, `react-dom` — App Router application
-
-**Dev**
-- `typescript` and `@types/*` — typecheck
-- `eslint`, `eslint-config-next` — lint
-- `vitest` — unit tests (`npm test` runs `vitest run`)
-- `tailwindcss`, `@tailwindcss/postcss` — CSS
