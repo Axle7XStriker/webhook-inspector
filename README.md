@@ -46,6 +46,12 @@ flowchart LR
     API -->|HTTP or HTTPS replay| Target["Public test receiver"]
 ```
 
+## Demo
+
+https://github.com/user-attachments/assets/f2b8e285-3c94-41fa-ba8f-a8c5927cc5ef
+
+
+
 - [FastAPI configuration, API reference, and tests](backend/README.md)
 - [Next.js configuration and tests](frontend/README.md)
 - [License](LICENSE)
