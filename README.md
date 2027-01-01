@@ -1,6 +1,14 @@
 # Webhook Inspector
 
-Webhook Inspector captures incoming webhook requests so you can inspect what a sender delivered and replay the event to a public HTTP or HTTPS test receiver. Create a named endpoint in the dashboard, copy its URL into your sender, and watch requests appear in the browser. Endpoint access follows the browser session that created it, and each endpoint expires after seven days.
+**[Try the live demo](https://webhook-inspector-console.vercel.app/)**
+
+Webhook Inspector is a free, open-source replay workbench for JSON webhooks. Capture a delivery once, inspect exactly what arrived, then replay it, or an edited copy, to a public test endpoint as many times as you need.
+
+1. Create a named endpoint and copy its capture URL into your sender.
+2. Inspect the headers, query parameters, and JSON body that arrived.
+3. Replay that request, or an edited copy, to a public HTTP or HTTPS test receiver.
+
+Capture accepts JSON POST bodies only. Replay goes to public URLs only, not localhost. Endpoints belong to the browser session that created them and expire after 7 days.
 
 ## Run locally
 
