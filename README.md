@@ -8,6 +8,8 @@ Webhook Inspector is a free, open-source replay workbench for JSON webhooks. Cap
 2. Inspect the headers, query parameters, and JSON body that arrived.
 3. Replay that request, or an edited copy, to a public HTTP or HTTPS test receiver.
 
+![Webhook Inspector demo: capture, inspect, edit, and replay a JSON webhook](docs/webhook-inspector-demo.gif)
+
 Capture accepts JSON POST bodies only. Replay goes to public URLs only, not localhost. Endpoints belong to the browser session that created them and expire after 7 days.
 
 ## Run locally
@@ -54,11 +56,7 @@ flowchart LR
     API -->|HTTP or HTTPS replay| Target["Public test receiver"]
 ```
 
-## Demo
-
-https://github.com/user-attachments/assets/f2b8e285-3c94-41fa-ba8f-a8c5927cc5ef
-
-
+## More docs
 
 - [FastAPI configuration, API reference, and tests](backend/README.md)
 - [Next.js configuration and tests](frontend/README.md)
